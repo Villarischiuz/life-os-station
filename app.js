@@ -145,7 +145,8 @@
     }
     lastCtx = ctx;
 
-    document.body.className = 'mode-' + ctx.mode;
+    document.body.className = 'mode-' + ctx.mode + (ctx.sun ? ' sky-' + ctx.sun.phase : '');
+    if (ctx.mode === 'notte' && page !== 0) goTo(0);
     setText('clock', ctx.clock);
     setText('date', ctx.mode === 'notte' ? ctx.sub : ctx.dateLabel);
 
@@ -170,7 +171,130 @@
     renderRail(ctx.rail);
     renderLedger(ctx);
     renderStatus(ctx);
+    renderWeatherMini(ctx);
+    renderAgenda(ctx);
+    renderWeek(ctx);
     applyBrightness(ctx.mode);
+  }
+
+  // ---------- pagina 2 · agenda ----------
+  var WD = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
+  var MO = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+
+  function setHtml(id, html) { var el = $(id); if (el.innerHTML !== html) el.innerHTML = html; }
+
+  function agendaRows(items, max, withNotes) {
+    if (!items.length) return '<li class="empty">Nessun impegno in calendario</li>';
+    var start = 0;
+    for (var i = 0; i < items.length; i++) { if (!items[i].past) { start = Math.max(0, i - 1); break; } start = Math.max(0, items.length - max); }
+    return items.slice(start, start + max).map(function (it) {
+      var cls = (it.past ? 'past ' : '') + (it.current ? 'current ' : '') + (it.exam ? 'exam' : '');
+      var dur = it.minutes ? E.fmtDur(it.minutes) : '';
+      var note = withNotes && it.current && it.note ? '<span class="ag-note">' + escapeHtml(it.note) + '</span>' : '';
+      return '<li class="' + cls + '"><span class="ag-time">' + escapeHtml(it.time) + '</span>' +
+        '<span class="ag-title">' + escapeHtml(it.title) + '</span><span class="ag-dur">' + dur + '</span>' + note + '</li>';
+    }).join('');
+  }
+
+  function renderAgenda(ctx) {
+    var d = now();
+    setText('ag-weekday', WD[d.getDay()]);
+    setText('ag-daynum', String(d.getDate()));
+    setText('ag-month', MO[d.getMonth()]);
+    setHtml('ag-today', agendaRows(ctx.agenda.today, 5, true));
+    setHtml('ag-tomorrow', agendaRows(ctx.agenda.tomorrow, 3, false));
+
+    var w = ctx.weather, html = '';
+    if (w) {
+      var wi = window.StationIcons.weather(w.code, w.day);
+      html = '<div class="wx-now">' + wi.icon + '<span class="wx-temp">' + w.temp + '°</span></div>' +
+        '<div class="wx-line">' + escapeHtml(wi.label) + (w.today ? ' · ' + w.today.min + '° / ' + w.today.max + '°' : '') + '</div>';
+      if (w.rain) html += '<div class="wx-line rain">Pioggia ' + w.rain.label + ' (' + w.rain.pop + '%)</div>';
+      if (ctx.sun) html += '<div class="wx-line">alba ' + ctx.sun.rise + ' · tramonto ' + ctx.sun.set + '</div>';
+    }
+    setHtml('wx', html);
+  }
+
+  function renderWeatherMini(ctx) {
+    var w = ctx.weather;
+    if (!w) { setHtml('wx-mini', ''); return; }
+    var wi = window.StationIcons.weather(w.code, w.day);
+    setHtml('wx-mini', wi.icon + '<span>' + w.temp + '°</span>');
+  }
+
+  // ---------- pagina 3 · settimana, esami, LIFE OS ----------
+  function renderWeek(ctx) {
+    var cut = ((E._internal.hm(E.DEFAULTS.workCutoff) - E._internal.hm(E.DEFAULTS.railStart)) /
+      (E._internal.hm(E.DEFAULTS.railEnd) - E._internal.hm(E.DEFAULTS.railStart)) * 100).toFixed(1);
+    setHtml('week', ctx.week.map(function (d, i) {
+      var wx = d.weather ? window.StationIcons.weather(d.weather.code, true).icon + '<span>' + d.weather.max + '°</span>' : '';
+      var blocks = d.blocks.map(function (b) {
+        return '<div class="wk-block' + (b.past ? ' past' : '') + '" style="top:' + b.top.toFixed(1) + '%;height:' + b.height.toFixed(1) + '%"></div>';
+      }).join('');
+      return '<div class="wk-day' + (i === 0 ? ' today' : '') + (d.weekend ? ' weekend' : '') + '">' +
+        '<div class="wk-label">' + d.label + '</div><div class="wk-num">' + d.num + '</div>' +
+        '<div class="wk-wx">' + wx + '</div>' +
+        '<div class="wk-track"><div class="wk-cut" style="top:' + cut + '%"></div>' + blocks +
+        (d.exam ? '<div class="wk-exam">esame</div>' : '') + '</div>' +
+        '<div class="wk-busy">' + (d.busyMin ? E.fmtDur(d.busyMin) : '—') + '</div></div>';
+    }).join(''));
+
+    setHtml('exams', ctx.exams.length ? ctx.exams.slice(0, 3).map(function (x) {
+      var dt = x.date;
+      return '<li><span class="ex-days">' + x.days + '</span><span class="ex-what">' + escapeHtml(x.course) +
+        '<span class="ex-when">' + (x.days === 1 ? 'giorno' : 'giorni') + ' · ' + dt.getDate() + ' ' + MO[dt.getMonth()].slice(0, 3) + '</span></span></li>';
+    }).join('') : '<li class="empty">Nessun esame in calendario</li>');
+
+    setHtml('prios', ctx.activeNext.length ? ctx.activeNext.map(function (p) {
+      return '<li><span class="prio-n">' + p.n + '</span>' + escapeHtml(p.title) +
+        (p.next ? '<span class="prio-next">' + escapeHtml(p.next) + '</span>' : '') + '</li>';
+    }).join('') : '<li class="empty">LIFE OS non collegato</li>');
+  }
+
+  // ---------- pagine e swipe ----------
+  var page = 0, PAGES = 3;
+  var pinned = params.get('page');
+  if (pinned) page = Math.max(0, Math.min(PAGES - 1, Number(pinned) || 0));
+  function goTo(i) {
+    page = Math.max(0, Math.min(PAGES - 1, i));
+    $('pages').style.transform = 'translateX(' + (-100 * page) + '%)';
+    var dots = $('dots').children;
+    for (var k = 0; k < dots.length; k++) dots[k].className = k === page ? 'on' : '';
+  }
+  (function swipe() {
+    var el = $('pages'), x0 = null, y0 = 0, dx = 0, moved = false;
+    el.addEventListener('pointerdown', function (ev) { x0 = ev.clientX; y0 = ev.clientY; dx = 0; moved = false; });
+    el.addEventListener('pointermove', function (ev) {
+      if (x0 === null || (lastCtx && lastCtx.mode === 'notte')) return;
+      dx = ev.clientX - x0;
+      if (!moved && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(ev.clientY - y0)) { moved = true; el.classList.add('dragging'); }
+      if (moved) el.style.transform = 'translateX(calc(' + (-100 * page) + '% + ' + dx + 'px))';
+    });
+    function end() {
+      if (x0 === null) return;
+      el.classList.remove('dragging');
+      if (moved && Math.abs(dx) > 60) goTo(page + (dx < 0 ? 1 : -1)); else goTo(page);
+      x0 = null;
+    }
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowRight') goTo(page + 1);
+      if (ev.key === 'ArrowLeft') goTo(page - 1);
+    });
+  })();
+  // dopo 45 s senza tocchi si torna su "Adesso"
+  setInterval(function () { if (page !== 0 && !pinned && Date.now() - lastTouch > 45000) goTo(0); }, 5000);
+
+  // ---------- batteria: la station deve stare in carica ----------
+  var battery = null;
+  if (navigator.getBattery) {
+    navigator.getBattery().then(function (b) {
+      battery = b;
+      b.addEventListener('chargingchange', render);
+      b.addEventListener('levelchange', render);
+      render();
+    }).catch(function () {});
   }
 
   function renderTimer(f) {
@@ -180,6 +304,8 @@
     var left = Math.max(0, Math.round((f.endsAt - now().getTime()) / 1000));
     var m = Math.floor(left / 60), s = left % 60;
     setText('timer-left', m + ':' + (s < 10 ? '0' : '') + s);
+    var total = (f.endsAt - f.startedAt) / 1000;
+    $('timer-bar').style.width = (total > 0 ? Math.min(100, (1 - left / total) * 100) : 0).toFixed(1) + '%';
   }
 
   function renderRail(rail) {
@@ -198,6 +324,13 @@
     n.hidden = rail.now === null;
     if (rail.now !== null) n.style.left = rail.now.toFixed(2) + '%';
     $('rail-cutoff').style.left = rail.cutoff.toFixed(2) + '%';
+    // notte sulla rotaia: prima dell'alba e dopo il tramonto
+    var a = $('rail-night-a'), b = $('rail-night-b');
+    a.hidden = b.hidden = rail.sunrise === undefined;
+    if (rail.sunrise !== undefined) {
+      a.style.left = '0%'; a.style.width = rail.sunrise.toFixed(2) + '%';
+      b.style.left = rail.sunset.toFixed(2) + '%'; b.style.width = (100 - rail.sunset).toFixed(2) + '%';
+    }
   }
 
   function escapeHtml(s) {
@@ -211,8 +344,12 @@
     var el = $('priorities');
     if (el.innerHTML !== pr) el.innerHTML = pr;
 
+    // nota: regole del motore → pioggia in arrivo → esame più vicino (se non è già l'azione)
     var note = ctx.notes[0] || '';
-    if (!note && ctx.exams[0]) {
+    if (!note && ctx.weather && ctx.weather.rain && ctx.mode !== 'sera') {
+      note = 'Pioggia ' + ctx.weather.rain.label + ' (' + ctx.weather.rain.pop + '%)';
+    }
+    if (!note && ctx.exams[0] && ctx.action.kind !== 'exam') {
       var x = ctx.exams[0];
       note = x.course + ' · ' + (x.days === 0 ? 'oggi' : x.days === 1 ? 'domani' : 'tra ' + x.days + ' giorni');
     }
@@ -236,6 +373,9 @@
     }
     if (st.errors.length) { text = (text ? text + ' · ' : '') + st.errors.join(', ') + ' n.d.'; cls = 'err'; }
     if (!text && st.lifeosStale) text = 'NOW.md di ' + st.lifeosAgeDays + ' g fa';
+    if (battery && !battery.charging && !st.demo) {
+      text = 'non in carica · ' + Math.round(battery.level * 100) + '%'; cls = 'warn';
+    }
     if (st.clockWrong) { text = 'ora del telefono errata · collega il Wi-Fi'; cls = 'err'; }
     el.textContent = text || '·';
     el.className = 'status' + (cls ? ' ' + cls : '');
@@ -378,6 +518,7 @@
   }
   compensateTextZoom();
 
+  goTo(page);
   render();
   keepAwake();
   scheduleMinuteTick();

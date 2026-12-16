@@ -29,7 +29,8 @@
     railStart: '07:00',
     railEnd: '23:00',
     examPattern: '\\b(esame|appello|exam)\\b',
-    examUrgentDays: 14,
+    examFirstDays: 3,        // esame così vicino da passare davanti a tutto
+    examUrgentDays: 30,      // stagione esami: l'esame più vicino diventa l'azione nei tempi liberi
     examHorizonDays: 90,
     overloadEventMin: 360,   // più di 6 h di impegni prima dello stop
     overloadTasks: 5,        // più di 5 attività aperte oggi
@@ -96,7 +97,8 @@
         start: parseWhen(e.start),
         end: parseWhen(e.end),
         allDay: !!e.allDay,
-        calendar: e.calendar || ''
+        calendar: e.calendar || '',
+        note: e.note ? String(e.note).trim() : ''
       };
     }).filter(function (e) { return e.start && e.end; })
       .sort(function (a, b) { return a.start - b.start; });
@@ -161,9 +163,26 @@
     });
   }
 
+  // "Electronics — Esame (appello obiettivo)" → "Electronics"; "Esame Dynamics" → "Dynamics"
   function courseName(title, re) {
-    var c = title.replace(re, '').replace(/^[\s·:—–-]+|[\s·:—–-]+$/g, '').trim();
+    var parts = title.replace(/\([^)]*\)/g, '').split(/\s+[—–·|:-]\s+/).map(function (p) { return p.trim(); }).filter(String);
+    var plain = parts.filter(function (p) { return !re.test(p); });
+    var c = (plain.length ? plain[0] : parts.join(' ')).replace(re, '').replace(/^[\s·:—–-]+|[\s·:—–-]+$/g, '').trim();
     return c || title;
+  }
+
+  function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  function firstSentence(s) { var m = /^(.+?[.;])(\s|$)/.exec(s); return m ? m[1].replace(/[.;]$/, '') : s; }
+
+  // target misurabile del corso, da STUDY_PLAN ("Measurable targets"), se LIFE OS lo fornisce
+  function targetFor(course, lifeos) {
+    var list = lifeos && lifeos.targets ? lifeos.targets : [];
+    var c = course.toLowerCase();
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i].course.toLowerCase();
+      if (c.indexOf(t) >= 0 || t.indexOf(c) >= 0) return list[i].text;
+    }
+    return null;
   }
 
   function shorten(text, max) {
@@ -177,9 +196,9 @@
   // Prossima azione consigliata. L'ordine è deliberato e documentato in docs/REGOLE.md.
   function pickAction(tk, exams, lifeos, now, cfg) {
     var urgentExam = exams.filter(function (x) { return x.days <= cfg.examUrgentDays; })[0];
-    var veryUrgent = urgentExam && urgentExam.days <= 3;
+    var veryUrgent = urgentExam && urgentExam.days <= cfg.examFirstDays;
 
-    if (veryUrgent) return examAction(urgentExam);
+    if (veryUrgent) return examAction(urgentExam, lifeos);
     if (tk.overdue.length) {
       var o = tk.overdue[0];
       return { kind: 'task', title: o.title, reason: 'Scaduta il ' + fmtShortDate(o.due) + (o.list ? ' · ' + o.list : '') };
@@ -188,7 +207,7 @@
       var t = tk.dueToday[0];
       return { kind: 'task', title: t.title, reason: 'In scadenza oggi' + (t.list ? ' · ' + t.list : '') };
     }
-    if (urgentExam) return examAction(urgentExam);
+    if (urgentExam) return examAction(urgentExam, lifeos);
     if (tk.undated.length) {
       var u = tk.undated[0];
       return { kind: 'task', title: u.title, reason: 'Prima in lista' + (u.list ? ' · ' + u.list : '') };
@@ -201,11 +220,13 @@
     return { kind: 'none', title: 'Scegli un solo obiettivo per questo blocco', reason: 'Nessuna attività in coda' };
   }
 
-  function examAction(x) {
+  function examAction(x, lifeos) {
+    var target = targetFor(x.course, lifeos);
     return {
       kind: 'exam',
-      title: 'Esercizi di ' + x.course + ' a libro chiuso',
-      reason: 'Esame ' + inDays(x.days) + ' · ' + fmtShortDate(x.date)
+      course: x.course,
+      title: target ? cap(shorten(firstSentence(target), 80)) : 'Esercizi di ' + x.course + ' a libro chiuso',
+      reason: x.course + ' · esame ' + inDays(x.days) + ' · ' + fmtShortDate(x.date)
     };
   }
 
@@ -241,6 +262,86 @@
       cutoff: (hm(cfg.workCutoff) - s) / span * 100,
       now: n < s || n > e ? null : (n - s) / span * 100
     };
+  }
+
+  // ---------- sole, agenda, settimana ----------
+
+  // alba/tramonto di oggi dal meteo (ora locale "YYYY-MM-DDTHH:MM"); fase per la luce di fondo
+  function sunFor(weather, now) {
+    var d = weather && weather.daily ? weather.daily.filter(function (x) { return x.date === ymd(now); })[0] : null;
+    if (!d || !d.sunrise || !d.sunset) return null;
+    var rise = new Date(d.sunrise), set = new Date(d.sunset);
+    if (isNaN(rise.getTime()) || isNaN(set.getTime())) return null;
+    var phase;
+    if (now < new Date(rise.getTime() - 45 * 60000) || now > new Date(set.getTime() + 60 * 60000)) phase = 'notte';
+    else if (now < new Date(rise.getTime() + 60 * 60000)) phase = 'alba';
+    else if (now > new Date(set.getTime() - 75 * 60000)) phase = 'tramonto';
+    else phase = 'giorno';
+    return { rise: rise, set: set, phase: phase };
+  }
+
+  function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+
+  function dayEvents(events, day) {
+    return events.filter(function (e) {
+      return e.allDay ? (e.start <= day && e.end > day) : sameDay(e.start, day);
+    });
+  }
+
+  function agendaFor(events, now, re) {
+    function item(e) {
+      return {
+        title: e.title, note: e.note, allDay: e.allDay, exam: re.test(e.title),
+        time: e.allDay ? 'tutto il giorno' : fmtTime(e.start),
+        end: e.allDay ? '' : fmtTime(e.end),
+        minutes: e.allDay ? 0 : diffMin(e.start, e.end),
+        past: !e.allDay && e.end <= now,
+        current: !e.allDay && e.start <= now && e.end > now
+      };
+    }
+    var today = startOfDay(now);
+    return {
+      today: dayEvents(events, today).map(item),
+      tomorrow: dayEvents(events, addDays(today, 1)).map(item)
+    };
+  }
+
+  var SHORT_DAYS = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+
+  function weekFor(events, now, cfg, re, weather) {
+    var s = hm(cfg.railStart), e = hm(cfg.railEnd), span = e - s;
+    var days = [];
+    for (var i = 0; i < 7; i++) {
+      var day = addDays(startOfDay(now), i);
+      var evs = dayEvents(events, day);
+      var w = weather && weather.daily ? weather.daily.filter(function (x) { return x.date === ymd(day); })[0] : null;
+      days.push({
+        label: i === 0 ? 'oggi' : i === 1 ? 'domani' : SHORT_DAYS[day.getDay()],
+        num: day.getDate(),
+        weekend: day.getDay() === 0 || day.getDay() === 6,
+        exam: evs.filter(function (x) { return re.test(x.title); }).length > 0,
+        allDay: evs.filter(function (x) { return x.allDay && !re.test(x.title); }).map(function (x) { return x.title; }),
+        blocks: evs.filter(function (x) { return !x.allDay; }).map(function (x) {
+          var a = Math.max(s, minuteOfDay(x.start)), b = Math.min(e, sameDay(x.end, day) ? minuteOfDay(x.end) : e);
+          return { top: (a - s) / span * 100, height: Math.max(1.5, (b - a) / span * 100), title: x.title, past: x.end <= now, exam: re.test(x.title) };
+        }),
+        busyMin: evs.reduce(function (sum, x) { return sum + (x.allDay ? 0 : diffMin(x.start, x.end)); }, 0),
+        weather: w ? { code: w.code, max: w.max, min: w.min, pop: w.pop } : null
+      });
+    }
+    return days;
+  }
+
+  // prima ora, nelle prossime 12, con probabilità di pioggia ≥ 50%
+  function rainSoon(weather, now) {
+    if (!weather || !weather.hourly) return null;
+    var limit = now.getTime() + 12 * 3600000;
+    for (var i = 0; i < weather.hourly.length; i++) {
+      var h = weather.hourly[i], t = new Date(h.t);
+      if (t.getTime() + 3600000 < now.getTime() || t.getTime() > limit) continue;
+      if (h.pop >= 50) return { at: t, pop: h.pop, label: t <= now ? 'adesso' : 'dalle ' + pad(t.getHours()) };
+    }
+    return null;
   }
 
   // ---------- costruzione del contesto ----------
@@ -288,6 +389,15 @@
 
     var action = pickAction(tk, exams, lifeos, now, cfg);
     var minutes = now < cutoff ? suggestedMinutes(gapMin, focusLeft, cfg) : 0;
+    var examRe = new RegExp(cfg.examPattern, 'i');
+    var weather = snapshot.weather || null;
+    var sun = sunFor(weather, now);
+    var rail = buildRail(todayTimed, now, cfg);
+    if (sun) {
+      var rs = hm(cfg.railStart), span = hm(cfg.railEnd) - rs;
+      rail.sunrise = Math.max(0, Math.min(100, (minuteOfDay(sun.rise) - rs) / span * 100));
+      rail.sunset = Math.max(0, Math.min(100, (minuteOfDay(sun.set) - rs) / span * 100));
+    }
 
     var ctx = {
       mode: mode,
@@ -304,7 +414,19 @@
       exams: exams,
       allDay: allDayToday,
       priorities: lifeos && lifeos.active ? lifeos.active.map(function (a) { return { n: a.n, title: a.short || a.title }; }) : [],
-      rail: buildRail(todayTimed, now, cfg),
+      rail: rail,
+      agenda: agendaFor(events, now, examRe),
+      week: weekFor(events, now, cfg, examRe, weather),
+      sun: sun ? { rise: fmtTime(sun.rise), set: fmtTime(sun.set), phase: sun.phase } : null,
+      weather: weather ? {
+        place: weather.place, temp: weather.current.temp, code: weather.current.code, day: weather.current.day,
+        today: weather.daily && weather.daily[0] ? { max: weather.daily[0].max, min: weather.daily[0].min, pop: weather.daily[0].pop } : null,
+        rain: rainSoon(weather, now)
+      } : null,
+      lifeosUpdated: lifeos ? lifeos.updated : null,
+      activeNext: lifeos && lifeos.active ? lifeos.active.map(function (a) {
+        return { n: a.n, title: a.short || a.title, next: a.next && a.next[0] ? cap(shorten(a.next[0], 120)) : '' };
+      }) : [],
       progress: {
         done: tk.doneToday.length,
         open: tk.overdue.length + tk.dueToday.length,
@@ -337,12 +459,15 @@
       }
       case 'impegno': {
         var c = ctx.current;
+        var after = next && sameDay(next.start, now)
+          ? 'Poi: ' + nextLabel
+          : (c.end < k.cutoff ? 'Poi: libero fino alle ' + cfg.workCutoff : 'Poi: serata libera');
         ctx.eyebrow = 'In corso';
         ctx.headline = c.title;
         ctx.sub = 'fino alle ' + fmtTime(c.end) + ' · ancora ' + fmtDur(diffMin(now, c.end));
-        ctx.reason = next && sameDay(next.start, now)
-          ? 'Poi: ' + nextLabel
-          : (c.end < k.cutoff ? 'Poi: libero fino alle ' + cfg.workCutoff : 'Poi: serata libera');
+        // il compito del blocco (prima riga della descrizione) vale più di "cosa viene dopo"
+        if (c.note) { ctx.reason = shorten(c.note, 120); ctx.after = after; }
+        else ctx.reason = after;
         break;
       }
       case 'focus': {
@@ -430,6 +555,7 @@
     var notes = [];
     var cfg = k.cfg, now = k.now;
     if (ctx.mode === 'notte') return notes;
+    if (ctx.after) notes.push(ctx.after);
 
     var exam = ctx.exams[0];
     if (exam && exam.days <= cfg.examUrgentDays && ctx.action.kind !== 'exam') {

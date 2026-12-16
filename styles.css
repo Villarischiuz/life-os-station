@@ -268,7 +268,6 @@ body {
 .wk-cut { position: absolute; left: -1px; right: 0; border-top: 1px dashed var(--hair); }
 .wk-block { position: absolute; left: 18%; right: 8%; border-radius: 2px; background: var(--muted); min-height: 2px; }
 .wk-block.past { background: var(--faint); }
-.wk-day.today .wk-block:not(.past) { background: var(--ink-2); }
 .wk-busy { font-size: calc(2.5vh * var(--k)); color: var(--faint); margin-top: 0.8vh; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wk-exam {
   position: absolute; left: 0; right: 0; bottom: 0;
@@ -286,6 +285,79 @@ body {
 .prios li { font-size: calc(3.2vh * var(--k)); color: var(--ink-2); margin-bottom: 1.2vh; line-height: 1.25; }
 .prios .prio-next { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 0.9em; }
 .prios .empty, .exams .empty { color: var(--muted); font-family: var(--serif); font-style: italic; }
+
+/* ================= categorie (colori fissi, indipendenti dalla modalità) ================= */
+:root { --c-study: #e3a857; --c-exam: #f0c96e; --c-lesson: #86b7c8; --c-life: #8f877b; --c-other: #625d55; }
+.cat-study  { --cat: var(--c-study); }
+.cat-exam   { --cat: var(--c-exam); }
+.cat-lesson { --cat: var(--c-lesson); }
+.cat-life   { --cat: var(--c-life); }
+.cat-other  { --cat: var(--c-other); }
+.rail-block[class*="cat-"], .wk-block[class*="cat-"] { background: var(--cat); }
+.rail-block.past, .wk-block.past { opacity: 0.28; }
+.rail-block.current { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--cat, var(--accent)); }
+.ag-title::before {
+  content: ''; display: inline-block; width: 0.42em; height: 0.42em; border-radius: 50%;
+  background: var(--cat, var(--faint)); margin-right: 0.55em; vertical-align: 0.12em;
+}
+.ag-list li.past .ag-title::before { opacity: 0.35; }
+.ag-list li.summary, .ag-list li.free { grid-template-columns: 1fr auto; }
+.ag-list li.summary { color: var(--faint); }
+.ag-list li.free { color: var(--ink-2); font-family: var(--serif); font-style: italic; }
+
+/* ================= minimi del giorno ================= */
+.minima { list-style: none; margin: auto 0 0; padding: 0 0 1vh; }
+.minima li {
+  display: grid; grid-template-columns: calc(2.6vh * var(--k)) 1fr; column-gap: 1.2vw; align-items: center;
+  padding: 0.75vh 0; font-size: calc(3.2vh * var(--k)); color: var(--muted);
+}
+.minima li.head { display: block; font-size: calc(2.6vh * var(--k)); font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; color: var(--faint); padding-bottom: 0.9vh; }
+.minima li.head.won { color: var(--accent); }
+.minima .dot { width: calc(1.9vh * var(--k)); height: calc(1.9vh * var(--k)); border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.minima li.done .dot { background: var(--ink-2); box-shadow: none; }
+.minima li.done .m-label { color: var(--ink-2); }
+.minima .m-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.minima .m-detail { color: var(--faint); font-size: 0.86em; margin-left: 0.4em; }
+.minima li.manual { cursor: pointer; min-height: 30px; touch-action: manipulation; }
+.minima li.manual:not(.done) .dot { box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+/* ================= meteo orario e studio della settimana ================= */
+.wx-hours { display: flex; gap: 2.2vw; margin-top: 2vh; }
+.wx-h { display: flex; flex-direction: column; align-items: center; font-size: calc(2.6vh * var(--k)); color: var(--muted); font-variant-numeric: tabular-nums; }
+.wx-h svg { width: calc(3.4vh * var(--k)); height: calc(3.4vh * var(--k)); margin: 0.5vh 0; color: var(--ink-2); }
+.wx-h .pop { color: var(--c-lesson); }
+.study-week { margin-top: 2.2vh; font-size: calc(3vh * var(--k)); color: var(--muted); line-height: 1.4; }
+.study-week b { color: var(--ink-2); font-weight: 500; }
+.study-bar { position: relative; height: 3px; background: var(--hair); margin-top: 1vh; border-radius: 2px; }
+.study-bar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 2px; }
+.study-bar i.done { background: var(--c-study); }
+.study-bar i.plan { background: var(--c-study); opacity: 0.3; }
+.wk-busy .st { color: var(--c-study); }
+
+/* ================= promemoria e foglio di fine focus ================= */
+.overlay {
+  position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+  background: var(--bg); touch-action: manipulation;
+}
+.overlay-panel { width: 84vw; animation: swap 500ms cubic-bezier(.2,.7,.2,1); }
+.overlay-title {
+  margin: 0; font-family: var(--serif); font-weight: 400; font-size: calc(10vh * var(--k)); line-height: 1.04;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.overlay-note { margin: 2vh 0 0; font-family: var(--serif); font-style: italic; font-size: calc(5vh * var(--k)); color: var(--ink-2); }
+.overlay-note:empty { display: none; }
+.overlay-line { margin: 1.6vh 0 0; font-size: calc(3.4vh * var(--k)); color: var(--muted); }
+.overlay-actions { display: flex; justify-content: flex-end; gap: 2vw; margin-top: 4vh; }
+.overlay .label { margin: 3vh 0 1.2vh; }
+.chips { display: flex; flex-wrap: wrap; gap: 1.4vw; }
+.chip {
+  font: 500 calc(3.4vh * var(--k))/1 var(--sans); color: var(--ink-2); background: transparent;
+  border: 0; box-shadow: inset 0 0 0 1px var(--faint); border-radius: 999px; padding: 0 2.6vh;
+  min-height: 40px; height: 9vh; max-height: 44px; touch-action: manipulation;
+}
+.chip.on { background: var(--ink); color: var(--bg); box-shadow: none; }
+.btn[disabled] { opacity: 0.35; }
+.mode-notte .minima { display: none; }
 
 /* ================= transizioni ================= */
 .swap { animation: swap 700ms cubic-bezier(.2,.7,.2,1); }
@@ -356,3 +428,12 @@ body {
   .swap { animation: none; }
   .stage, .pages { transition: none; }
 }
+
+/* colonna destra della settimana: deve stare in 360 px di altezza */
+.wk-side .label { margin-bottom: 1vh; }
+.wk-side .label-gap { margin-top: 2.4vh; }
+.wk-side .exams li { padding: 0.2vh 0; }
+.wk-side .ex-days { font-size: calc(7.6vh * var(--k)); }
+.wk-side .prios li { margin-bottom: 0.6vh; }
+.wk-side .prio-next { -webkit-line-clamp: 1; }
+.wk-side .study-week { margin-top: 0; }

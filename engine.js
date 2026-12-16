@@ -35,7 +35,29 @@
     overloadEventMin: 360,   // più di 6 h di impegni prima dello stop
     overloadTasks: 5,        // più di 5 attività aperte oggi
     staleSnapshotMin: 30,
-    staleLifeOsDays: 21
+    staleLifeOsDays: 21,
+
+    // "Giornata vinta" — regola decisa il 16/12/2026 (LIFE OS, areas/PERSONAL_SYSTEM.md)
+    focusBlocksTarget: 2,          // almeno 2 blocchi di focus su materie d'esame…
+    focusBlockMinMin: 45,          // …di almeno 45 minuti, registrati con l'esito
+    tomorrowReadyBy: '22:30',      // entro le 22:30 il primo blocco di domani ha il compito scritto
+    restDays: ['12-24', '12-25', '12-26', '12-31', '01-01'],  // riposo: valgono solo stabilità e domani pronto
+    restPattern: '\\briposo\\b',
+
+    // categorie degli eventi, dal titolo
+    studyPattern: '\\b(studio|msc|python|focus|ripasso|review|esercizi|deeds|progetto|tesi|prova)\\b',
+    lessonPattern: '\\b(lezione|lecture|lab|laboratorio|seminario)\\b',
+    coursePattern: '\\b(electronics|electronic|dynamics|process plant|computer science|elettronica|dinamica|impianti)\\b',
+    lifePattern: '\\b(cane|casa|calcio|palestra|sport|corsa|camminata|spesa|cena|pranzo|medico|chinesiologo|nutrizionista|movimento|allenamento|bucato|pulizie)\\b',
+    carePattern: '\\b(cane|calcio|palestra|sport|corsa|camminata|movimento|allenamento)\\b',
+    promptWindowMin: 30,           // il promemoria del blocco resta visibile per i primi 30 minuti
+
+    // ore di studio settimanali per fase — STUDY_PLAN §8 (23/11/2026)
+    weeklyStudyTargets: [
+      { from: '2026-11-24', hours: 17 },   // A — lezioni in corso
+      { from: '2026-12-19', hours: 24 },   // B — Natale
+      { from: '2027-01-07', hours: 32 }    // C — sessione (30–35 h)
+    ]
   };
 
   var DAYS = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
@@ -249,6 +271,7 @@
         left: (a - s) / span * 100,
         width: Math.max(0.6, (b - a) / span * 100),
         title: ev.title,
+        cat: categoryOf(ev.title, cfg),
         past: ev.end <= now,
         current: ev.start <= now && ev.end > now
       };
@@ -288,10 +311,10 @@
     });
   }
 
-  function agendaFor(events, now, re) {
+  function agendaFor(events, now, re, cfg) {
     function item(e) {
       return {
-        title: e.title, note: e.note, allDay: e.allDay, exam: re.test(e.title),
+        title: e.title, note: e.note, allDay: e.allDay, exam: re.test(e.title), cat: categoryOf(e.title, cfg),
         time: e.allDay ? 'tutto il giorno' : fmtTime(e.start),
         end: e.allDay ? '' : fmtTime(e.end),
         minutes: e.allDay ? 0 : diffMin(e.start, e.end),
@@ -302,7 +325,10 @@
     var today = startOfDay(now);
     return {
       today: dayEvents(events, today).map(item),
-      tomorrow: dayEvents(events, addDays(today, 1)).map(item)
+      tomorrow: dayEvents(events, addDays(today, 1)).map(item),
+      pastCount: dayEvents(events, today).filter(function (e) { return !e.allDay && e.end <= now; }).length,
+      pastMin: dayEvents(events, today).filter(function (e) { return !e.allDay && e.end <= now; })
+        .reduce(function (s, e) { return s + diffMin(e.start, e.end); }, 0)
     };
   }
 
@@ -323,9 +349,10 @@
         allDay: evs.filter(function (x) { return x.allDay && !re.test(x.title); }).map(function (x) { return x.title; }),
         blocks: evs.filter(function (x) { return !x.allDay; }).map(function (x) {
           var a = Math.max(s, minuteOfDay(x.start)), b = Math.min(e, sameDay(x.end, day) ? minuteOfDay(x.end) : e);
-          return { top: (a - s) / span * 100, height: Math.max(1.5, (b - a) / span * 100), title: x.title, past: x.end <= now, exam: re.test(x.title) };
+          return { top: (a - s) / span * 100, height: Math.max(1.5, (b - a) / span * 100), title: x.title, past: x.end <= now, exam: re.test(x.title), cat: categoryOf(x.title, cfg) };
         }),
         busyMin: evs.reduce(function (sum, x) { return sum + (x.allDay ? 0 : diffMin(x.start, x.end)); }, 0),
+        studyMin: evs.reduce(function (sum, x) { return sum + (!x.allDay && categoryOf(x.title, cfg) === 'study' ? diffMin(x.start, x.end) : 0); }, 0),
         weather: w ? { code: w.code, max: w.max, min: w.min, pop: w.pop } : null
       });
     }
@@ -342,6 +369,109 @@
       if (h.pop >= 50) return { at: t, pop: h.pop, label: t <= now ? 'adesso' : 'dalle ' + pad(t.getHours()) };
     }
     return null;
+  }
+
+  // ---------- categorie, minimi del giorno, promemoria, studio settimanale ----------
+
+  function categoryOf(title, cfg) {
+    var t = String(title || '');
+    if (new RegExp(cfg.examPattern, 'i').test(t)) return 'exam';
+    if (new RegExp(cfg.lessonPattern, 'i').test(t)) return 'lesson';
+    if (new RegExp(cfg.studyPattern, 'i').test(t)) return 'study';
+    if (new RegExp(cfg.coursePattern, 'i').test(t)) return 'lesson';   // solo il nome del corso: è la lezione
+    if (new RegExp(cfg.lifePattern, 'i').test(t)) return 'life';
+    return 'other';
+  }
+
+  function isRestDay(day, events, cfg) {
+    var md = pad(day.getMonth() + 1) + '-' + pad(day.getDate());
+    if (cfg.restDays.indexOf(md) >= 0) return true;
+    var re = new RegExp(cfg.restPattern, 'i');
+    return events.some(function (e) { return e.allDay && re.test(e.title) && e.start <= day && e.end > day; });
+  }
+
+  // registrazioni della station (da LIFE OS captures + coda locale) per un giorno
+  function capturesFor(captures, day) {
+    var key = ymd(day);
+    return (captures || []).filter(function (c) { return c && c.day === key; });
+  }
+
+  function minimumDone(caps, id) {
+    var best = null;
+    caps.forEach(function (c) {
+      if (c.type !== 'event' || c.minimum !== id) return;
+      var rev = Number(c.revision) || 0;
+      if (!best || rev > best.rev) best = { rev: rev, done: c.action === 'done' };
+    });
+    return { done: !!(best && best.done), revision: best ? best.rev : 0 };
+  }
+
+  function minimaFor(events, captures, now, cfg) {
+    var today = startOfDay(now), tomorrow = addDays(today, 1);
+    var caps = capturesFor(captures, today);
+    var logs = caps.filter(function (c) { return c.type === 'study_log'; });
+    var counted = logs.filter(function (c) {
+      return Number(c.minutes) >= cfg.focusBlockMinMin && String(c.course).toLowerCase() !== 'altro';
+    });
+    var tried = logs.some(function (c) { return c.closed_book && c.closed_book !== 'nessuna prova'; });
+    var care = minimumDone(caps, 'stabilita');
+    var careHint = events.filter(function (e) {
+      return !e.allDay && sameDay(e.start, now) && new RegExp(cfg.carePattern, 'i').test(e.title);
+    })[0];
+    var firstTomorrow = events.filter(function (e) { return !e.allDay && sameDay(e.start, tomorrow); })[0];
+    var tomorrowReady = !!(firstTomorrow && firstTomorrow.note);
+    var rest = isRestDay(today, events, cfg);
+
+    var items = [];
+    if (!rest) {
+      items.push({ id: 'focus', label: 'Focus', done: counted.length >= cfg.focusBlocksTarget,
+        detail: Math.min(counted.length, cfg.focusBlocksTarget) + ' di ' + cfg.focusBlocksTarget + ' blocchi' });
+      items.push({ id: 'prova', label: 'Prova a libro chiuso', done: tried, detail: tried ? 'tentata' : 'da tentare' });
+    }
+    items.push({ id: 'stabilita', label: 'Stabilità', done: care.done, manual: true, revision: care.revision,
+      detail: care.done ? 'fatto' : (careHint ? careHint.title.split(/\s+[—–·-]\s+/)[0] + ' alle ' + fmtTime(careHint.start) : 'cane, calcio, movimento') });
+    items.push({ id: 'domani', label: 'Domani pronto', done: tomorrowReady,
+      detail: tomorrowReady ? 'compito scritto' : (firstTomorrow ? 'scrivi il compito del primo blocco' : 'pianifica il primo blocco') });
+
+    var doneCount = items.filter(function (i) { return i.done; }).length;
+    return {
+      rest: rest, items: items, done: doneCount, total: items.length, won: doneCount === items.length,
+      focusDone: counted.length, focusMinToday: logs.reduce(function (s, c) { return s + (Number(c.minutes) || 0); }, 0)
+    };
+  }
+
+  // promemoria del blocco (decisione LIFE OS 06/10/2026): all'inizio di un blocco di studio, Accetta / Rifiuta
+  function promptFor(events, captures, now, cfg, answered) {
+    var caps = capturesFor(captures, now);
+    var ev = events.filter(function (e) {
+      if (e.allDay || categoryOf(e.title, cfg) !== 'study') return false;
+      var since = diffMin(e.start, now);
+      return since >= 0 && since < cfg.promptWindowMin && e.end > now;
+    })[0];
+    if (!ev) return null;
+    var scheduled = ev.start.toISOString();
+    var key = ev.id + '|' + scheduled;
+    if (answered && answered[key]) return null;
+    var done = caps.some(function (c) { return c.type === 'reminder_response' && c.scheduled === scheduled; });
+    if (done) return null;
+    return { key: key, eventId: ev.id, title: ev.title, note: ev.note, scheduled: scheduled,
+      start: fmtTime(ev.start), end: fmtTime(ev.end), minutes: Math.max(5, diffMin(now, ev.end)) };
+  }
+
+  function mondayOf(d) { var s = startOfDay(d); return addDays(s, -((s.getDay() + 6) % 7)); }
+
+  function weeklyStudy(events, captures, now, cfg) {
+    var mon = mondayOf(now), sun = addDays(mon, 7);
+    var logged = (captures || []).filter(function (c) {
+      var d = parseWhen(c.day);
+      return c.type === 'study_log' && d && d >= mon && d < sun;
+    }).reduce(function (s, c) { return s + (Number(c.minutes) || 0); }, 0);
+    var planned = events.filter(function (e) {
+      return !e.allDay && e.start > now && e.start < sun && categoryOf(e.title, cfg) === 'study';
+    }).reduce(function (s, e) { return s + diffMin(e.start, e.end); }, 0);
+    var target = null;
+    cfg.weeklyStudyTargets.forEach(function (t) { if (parseWhen(t.from) <= now) target = t.hours; });
+    return { loggedMin: logged, plannedMin: planned, targetH: target };
   }
 
   // ---------- costruzione del contesto ----------
@@ -415,15 +545,20 @@
       allDay: allDayToday,
       priorities: lifeos && lifeos.active ? lifeos.active.map(function (a) { return { n: a.n, title: a.short || a.title }; }) : [],
       rail: rail,
-      agenda: agendaFor(events, now, examRe),
+      agenda: agendaFor(events, now, examRe, cfg),
       week: weekFor(events, now, cfg, examRe, weather),
       sun: sun ? { rise: fmtTime(sun.rise), set: fmtTime(sun.set), phase: sun.phase } : null,
       weather: weather ? {
         place: weather.place, temp: weather.current.temp, code: weather.current.code, day: weather.current.day,
         today: weather.daily && weather.daily[0] ? { max: weather.daily[0].max, min: weather.daily[0].min, pop: weather.daily[0].pop } : null,
-        rain: rainSoon(weather, now)
+        rain: rainSoon(weather, now),
+        hours: (weather.hourly || []).filter(function (h) { var t = new Date(h.t); return t.getTime() > now.getTime() - 3600000; }).slice(0, 6)
+          .map(function (h) { var t = new Date(h.t); return { h: pad(t.getHours()), temp: h.temp, code: h.code, pop: h.pop }; })
       } : null,
       lifeosUpdated: lifeos ? lifeos.updated : null,
+      minima: minimaFor(events, snapshot.captures, now, cfg),
+      prompt: focus.running ? null : promptFor(events, snapshot.captures, now, cfg, options.answered),
+      weekly: weeklyStudy(events, snapshot.captures, now, cfg),
       activeNext: lifeos && lifeos.active ? lifeos.active.map(function (a) {
         return { n: a.n, title: a.short || a.title, next: a.next && a.next[0] ? cap(shorten(a.next[0], 120)) : '' };
       }) : [],
@@ -484,11 +619,15 @@
         } else {
           ctx.eyebrow = 'Adesso';
           ctx.headline = ctx.action.title;
+          if (ctx.action.kind === 'exam' && ctx.minima && !ctx.minima.rest) {
+            var fd = ctx.minima.focusDone, ft = cfg.focusBlocksTarget;
+            ctx.headline = ctx.action.course + (fd < ft ? ' · blocco ' + (fd + 1) + ' di ' + ft : ' · oltre il minimo');
+          }
           ctx.sub = 'Hai ' + fmtDur(ctx.gapMin) + ' libere ' +
             (ctx.next && ctx.next.start.getTime() === ctx.freeUntil.getTime()
               ? 'prima di ' + ctx.next.title + ' (' + fmtTime(ctx.next.start) + ')'
               : 'prima dello stop delle ' + cfg.workCutoff);
-          ctx.reason = ctx.action.reason;
+          ctx.reason = ctx.action.kind === 'exam' && ctx.headline !== ctx.action.title ? ctx.action.title : ctx.action.reason;
         }
         break;
       }
@@ -538,16 +677,28 @@
           ctx.sub = summaryLine(ctx);
           ctx.reason = tonight ? 'Lavoro concentrato chiuso alle ' + cfg.workCutoff : 'Recupero, persone, sport: il tempo libero vale quanto lo studio.';
         }
+        // giornata vinta: i minimi decidono la sera (regola LIFE OS del 16/12/2026)
+        if (ctx.minima) {
+          var missing = ctx.minima.items.filter(function (i) { return !i.done; }).map(function (i) { return i.label.toLowerCase(); });
+          if (ctx.minima.won) {
+            ctx.eyebrow = 'Giornata vinta';
+            if (!tonight && minuteOfDay(now) < hm(cfg.prepEvening)) ctx.headline = 'Giornata vinta. Il resto è tempo tuo.';
+          } else {
+            ctx.reason = 'Manca: ' + missing.join(', ') + '.';
+          }
+        }
         break;
       }
     }
   }
 
   function summaryLine(ctx) {
-    var p = ctx.progress;
+    var p = ctx.progress, m = ctx.minima;
     var parts = [];
-    parts.push(p.done === 1 ? '1 attività completata' : p.done + ' attività completate');
-    if (p.focusMin) parts.push('focus ' + fmtDur(p.focusMin));
+    if (m) parts.push('minimi ' + m.done + ' di ' + m.total);
+    if (m && m.focusMinToday) parts.push('focus registrato ' + fmtDur(m.focusMinToday));
+    else if (p.focusMin) parts.push('focus ' + fmtDur(p.focusMin));
+    if (p.done) parts.push(p.done === 1 ? '1 attività completata' : p.done + ' attività completate');
     return 'Oggi: ' + parts.join(' · ');
   }
 
@@ -556,6 +707,7 @@
     var cfg = k.cfg, now = k.now;
     if (ctx.mode === 'notte') return notes;
     if (ctx.after) notes.push(ctx.after);
+    if (ctx.action.kind === 'exam' && ctx.mode === 'focus' && ctx.reason === ctx.action.title) notes.push(cap(ctx.action.reason));
 
     var exam = ctx.exams[0];
     if (exam && exam.days <= cfg.examUrgentDays && ctx.action.kind !== 'exam') {
@@ -601,6 +753,6 @@
     fmtDur: fmtDur,
     fmtDate: fmtDate,
     parseWhen: parseWhen,
-    _internal: { classifyTasks: classifyTasks, findExams: findExams, pickAction: pickAction, shorten: shorten, hm: hm }
+    _internal: { classifyTasks: classifyTasks, findExams: findExams, pickAction: pickAction, shorten: shorten, hm: hm, categoryOf: categoryOf }
   };
 });

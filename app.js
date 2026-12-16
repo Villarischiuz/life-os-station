@@ -7,7 +7,8 @@
   'use strict';
 
   var E = window.StationEngine;
-  var KEYS = { cfg: 'station.cfg.v1', snap: 'station.snapshot.v1', focus: 'station.focus.v1' };
+  var KEYS = { cfg: 'station.cfg.v1', snap: 'station.snapshot.v1', focus: 'station.focus.v1',
+    outbox: 'station.outbox.v1', answered: 'station.answered.v1' };
   var REFRESH_MS = 5 * 60 * 1000;
   var FETCH_TIMEOUT_MS = 20000;
 
@@ -68,6 +69,7 @@
         snapshot = data;
         save(KEYS.snap, data);
         lastFetch = { ok: true, at: new Date(), error: '' };
+        flushOutbox();
       })
       .catch(function (err) {
         lastFetch = { ok: false, at: new Date(), error: String(err && err.message || err) };
@@ -87,10 +89,11 @@
     return focus;
   }
   var audio = null;
-  function startFocus(minutes, title) {
+  function startFocus(minutes, title, course) {
     var f = focusState();
     var t = now().getTime();
     f.running = true; f.startedAt = t; f.endsAt = t + minutes * 60000; f.title = title; f.minutes = minutes;
+    f.course = course || guessCourse(title);
     save(KEYS.focus, f);
     try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; }
     render();
@@ -99,10 +102,13 @@
     var f = focusState();
     if (!f.running) return;
     var end = completed ? f.endsAt : now().getTime();
-    f.minutesToday += Math.max(0, Math.round((end - f.startedAt) / 60000));
-    f.running = false; f.startedAt = null; f.endsAt = null; f.title = null;
+    var mins = Math.max(0, Math.round((end - f.startedAt) / 60000));
+    f.minutesToday += mins;
+    var done = { startedAt: new Date(f.startedAt), endedAt: new Date(end), minutes: mins, title: f.title, course: f.course };
+    f.running = false; f.startedAt = null; f.endsAt = null; f.title = null; f.course = null;
     save(KEYS.focus, f);
     if (completed) signal();
+    if (mins >= 5) openSheet(done);   // sotto i 5 minuti non c'è nulla da registrare
     render();
   }
   function signal() {
@@ -134,8 +140,11 @@
     if (f.running && now().getTime() >= f.endsAt) { stopFocus(true); return; }
     var ctx;
     try {
-      ctx = E.buildContext(snapshot || { events: [], tasks: [] }, now(), {
-        focus: { running: f.running, endsAt: f.endsAt, title: f.title, minutesToday: f.minutesToday }
+      var snap = Object.assign({ events: [], tasks: [] }, snapshot || {});
+      snap.captures = mergedCaptures();
+      ctx = E.buildContext(snap, now(), {
+        focus: { running: f.running, endsAt: f.endsAt, title: f.title, minutesToday: f.minutesToday },
+        answered: answeredToday()
       });
     } catch (err) {
       setText('eyebrow', 'Errore');
@@ -174,6 +183,8 @@
     renderWeatherMini(ctx);
     renderAgenda(ctx);
     renderWeek(ctx);
+    renderMinima(ctx);
+    renderPrompt(ctx);
     applyBrightness(ctx.mode);
   }
 
@@ -183,14 +194,19 @@
 
   function setHtml(id, html) { var el = $(id); if (el.innerHTML !== html) el.innerHTML = html; }
 
-  function agendaRows(items, max, withNotes) {
+  function agendaRows(items, max, withNotes, summary) {
     if (!items.length) return '<li class="empty">Nessun impegno in calendario</li>';
-    var start = 0;
-    for (var i = 0; i < items.length; i++) { if (!items[i].past) { start = Math.max(0, i - 1); break; } start = Math.max(0, items.length - max); }
-    return items.slice(start, start + max).map(function (it) {
-      var cls = (it.past ? 'past ' : '') + (it.current ? 'current ' : '') + (it.exam ? 'exam' : '');
+    var html = '';
+    if (summary) {   // oggi: i blocchi passati diventano una riga sola
+      items = items.filter(function (it) { return !it.past; });
+      if (summary.pastCount) html += '<li class="summary"><span>Fatto: ' + summary.pastCount + (summary.pastCount === 1 ? ' blocco' : ' blocchi') +
+        '</span><span class="ag-dur">' + E.fmtDur(summary.pastMin) + '</span></li>';
+      if (!items.length) return html + '<li class="free"><span>' + escapeHtml(summary.free) + '</span><span></span></li>';
+    }
+    return html + items.slice(0, max).map(function (it) {
+      var cls = 'cat-' + it.cat + ' ' + (it.past ? 'past ' : '') + (it.current ? 'current ' : '') + (it.exam ? 'exam' : '');
       var dur = it.minutes ? E.fmtDur(it.minutes) : '';
-      var note = withNotes && it.current && it.note ? '<span class="ag-note">' + escapeHtml(it.note) + '</span>' : '';
+      var note = it.note && ((withNotes && it.current) || withNotes === 'first' && it === items[0]) ? '<span class="ag-note">' + escapeHtml(it.note) + '</span>' : '';
       return '<li class="' + cls + '"><span class="ag-time">' + escapeHtml(it.time) + '</span>' +
         '<span class="ag-title">' + escapeHtml(it.title) + '</span><span class="ag-dur">' + dur + '</span>' + note + '</li>';
     }).join('');
@@ -201,8 +217,10 @@
     setText('ag-weekday', WD[d.getDay()]);
     setText('ag-daynum', String(d.getDate()));
     setText('ag-month', MO[d.getMonth()]);
-    setHtml('ag-today', agendaRows(ctx.agenda.today, 5, true));
-    setHtml('ag-tomorrow', agendaRows(ctx.agenda.tomorrow, 3, false));
+    var free = ctx.mode === 'sera' || ctx.mode === 'notte' ? 'Nessun altro impegno oggi'
+      : 'Libero fino alle ' + E.fmtTime(ctx.freeUntil) + ' · ' + E.fmtDur(ctx.gapMin);
+    setHtml('ag-today', agendaRows(ctx.agenda.today, 4, true, { pastCount: ctx.agenda.pastCount, pastMin: ctx.agenda.pastMin, free: free }));
+    setHtml('ag-tomorrow', agendaRows(ctx.agenda.tomorrow, 3, 'first'));
 
     var w = ctx.weather, html = '';
     if (w) {
@@ -213,6 +231,10 @@
       if (ctx.sun) html += '<div class="wx-line">alba ' + ctx.sun.rise + ' · tramonto ' + ctx.sun.set + '</div>';
     }
     setHtml('wx', html);
+    setHtml('wx-hours', w && w.hours ? w.hours.map(function (h) {
+      return '<div class="wx-h"><span>' + h.h + '</span>' + window.StationIcons.weather(h.code, true).icon +
+        '<span>' + h.temp + '°</span>' + (h.pop >= 30 ? '<span class="pop">' + h.pop + '%</span>' : '') + '</div>';
+    }).join('') : '');
   }
 
   function renderWeatherMini(ctx) {
@@ -229,14 +251,14 @@
     setHtml('week', ctx.week.map(function (d, i) {
       var wx = d.weather ? window.StationIcons.weather(d.weather.code, true).icon + '<span>' + d.weather.max + '°</span>' : '';
       var blocks = d.blocks.map(function (b) {
-        return '<div class="wk-block' + (b.past ? ' past' : '') + '" style="top:' + b.top.toFixed(1) + '%;height:' + b.height.toFixed(1) + '%"></div>';
+        return '<div class="wk-block cat-' + b.cat + (b.past ? ' past' : '') + '" style="top:' + b.top.toFixed(1) + '%;height:' + b.height.toFixed(1) + '%"></div>';
       }).join('');
       return '<div class="wk-day' + (i === 0 ? ' today' : '') + (d.weekend ? ' weekend' : '') + '">' +
         '<div class="wk-label">' + d.label + '</div><div class="wk-num">' + d.num + '</div>' +
         '<div class="wk-wx">' + wx + '</div>' +
         '<div class="wk-track"><div class="wk-cut" style="top:' + cut + '%"></div>' + blocks +
         (d.exam ? '<div class="wk-exam">esame</div>' : '') + '</div>' +
-        '<div class="wk-busy">' + (d.busyMin ? E.fmtDur(d.busyMin) : '—') + '</div></div>';
+        '<div class="wk-busy">' + (d.studyMin ? '<span class="st">' + E.fmtDur(d.studyMin) + '</span>' : (d.busyMin ? E.fmtDur(d.busyMin) : '—')) + '</div></div>';
     }).join(''));
 
     setHtml('exams', ctx.exams.length ? ctx.exams.slice(0, 3).map(function (x) {
@@ -245,6 +267,12 @@
         '<span class="ex-when">' + (x.days === 1 ? 'giorno' : 'giorni') + ' · ' + dt.getDate() + ' ' + MO[dt.getMonth()].slice(0, 3) + '</span></span></li>';
     }).join('') : '<li class="empty">Nessun esame in calendario</li>');
 
+    var wk = ctx.weekly, tgt = wk.targetH ? wk.targetH * 60 : 0;
+    var pct = function (m) { return tgt ? Math.min(100, m / tgt * 100).toFixed(1) : 0; };
+    setHtml('study-week', '<div class="label">Studio · settimana</div>' +
+      '<div>registrato <b>' + E.fmtDur(wk.loggedMin) + '</b> · in programma ' + E.fmtDur(wk.plannedMin) +
+      (wk.targetH ? ' · obiettivo ' + wk.targetH + ' h' : '') + '</div>' +
+      (tgt ? '<div class="study-bar"><i class="plan" style="width:' + pct(wk.loggedMin + wk.plannedMin) + '%"></i><i class="done" style="width:' + pct(wk.loggedMin) + '%"></i></div>' : ''));
     setHtml('prios', ctx.activeNext.length ? ctx.activeNext.map(function (p) {
       return '<li><span class="prio-n">' + p.n + '</span>' + escapeHtml(p.title) +
         (p.next ? '<span class="prio-next">' + escapeHtml(p.next) + '</span>' : '') + '</li>';
@@ -286,6 +314,159 @@
   // dopo 45 s senza tocchi si torna su "Adesso"
   setInterval(function () { if (page !== 0 && !pinned && Date.now() - lastTouch > 45000) goTo(0); }, 5000);
 
+  // ---------- registro in LIFE OS: coda locale che sopravvive a rete assente e riavvii ----------
+  var outbox = load(KEYS.outbox, []);
+  function dayKey(d) { d = d || now(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+
+  // ciò che LIFE OS ha già + ciò che è in coda o appena inviato (finché lo snapshot non lo contiene)
+  function mergedCaptures() {
+    var remote = (snapshot && snapshot.captures) || [];
+    var gen = snapshot && snapshot.generatedAt ? new Date(snapshot.generatedAt).getTime() : 0;
+    return remote.concat(outbox.filter(function (o) { return !o.sentAt || o.sentAt > gen - 120000; }).map(function (o) { return o.cap; }));
+  }
+
+  function enqueue(body, cap) {
+    outbox.push({ body: body, cap: cap, at: Date.now(), sentAt: null, error: '' });
+    save(KEYS.outbox, outbox);
+    render();
+    flushOutbox();
+  }
+
+  var flushing = false;
+  function flushOutbox() {
+    if (flushing || demoMode()) return;
+    var item = outbox.filter(function (o) { return !o.sentAt; })[0];
+    if (!item) return pruneOutbox();
+    flushing = true;
+    fetch(cfg.endpoint, {
+      method: 'POST', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ k: cfg.key }, item.body))
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.ok) { item.sentAt = Date.now(); item.error = ''; }
+      else item.error = (d && d.error) || 'errore';
+    }).catch(function (e) { item.error = String(e && e.message || e); })
+      .then(function () {
+        flushing = false; save(KEYS.outbox, outbox); render();
+        if (item.sentAt) flushOutbox();
+      });
+  }
+  function pruneOutbox() {
+    var gen = snapshot && snapshot.generatedAt ? new Date(snapshot.generatedAt).getTime() : 0;
+    var keep = outbox.filter(function (o) { return !o.sentAt || o.sentAt > gen - 120000; });
+    if (keep.length !== outbox.length) { outbox = keep; save(KEYS.outbox, outbox); }
+  }
+  function pendingCount() { return demoMode() ? 0 : outbox.filter(function (o) { return !o.sentAt; }).length; }
+  function outboxError() { var e = outbox.filter(function (o) { return !o.sentAt && o.error; })[0]; return e ? e.error : ''; }
+
+  // ---------- corso di un blocco: dal titolo, confrontato con gli esami in calendario ----------
+  function examCourses() {
+    var list = lastCtx ? lastCtx.exams.map(function (x) { return x.course; }) : [];
+    return list.length ? list : ['Electronics', 'Dynamics', 'Process Plant'];
+  }
+  function guessCourse(title) {
+    var t = String(title || '').toLowerCase();
+    var hit = examCourses().filter(function (c) { return t.indexOf(c.toLowerCase()) >= 0; })[0];
+    if (!hit && lastCtx && lastCtx.action && lastCtx.action.course) hit = lastCtx.action.course;
+    return hit || '';
+  }
+
+  // ---------- minimi del giorno ----------
+  function renderMinima(ctx) {
+    var m = ctx.minima;
+    if (!m) { setHtml('minima', ''); return; }
+    var head = m.won ? '<li class="head won">Giornata vinta</li>'
+      : '<li class="head">Minimi · ' + m.done + ' di ' + m.total + (m.rest ? ' · riposo' : '') + '</li>';
+    setHtml('minima', head + m.items.map(function (i) {
+      return '<li class="' + (i.done ? 'done ' : '') + (i.manual ? 'manual' : '') + '" data-id="' + i.id + '">' +
+        '<span class="dot"></span><span class="m-label">' + escapeHtml(i.label) +
+        '<span class="m-detail">' + escapeHtml(i.detail) + '</span></span></li>';
+    }).join(''));
+  }
+  $('minima').addEventListener('click', function (ev) {
+    var li = ev.target.closest ? ev.target.closest('li.manual') : null;
+    if (!li || !lastCtx) return;
+    var item = lastCtx.minima.items.filter(function (i) { return i.id === li.getAttribute('data-id'); })[0];
+    if (!item) return;
+    var rev = (item.revision || 0) + 1, done = !item.done, day = dayKey();
+    enqueue({ type: 'minimum', id: item.id, label: item.label, day: day, revision: rev, done: done },
+      { type: 'event', source: 'station', day: day, minimum: item.id, revision: String(rev), action: done ? 'done' : 'undo' });
+  });
+
+  // ---------- promemoria all'inizio del blocco: Accetta / Rifiuta ----------
+  var shownPrompt = null;
+  function answeredToday() {
+    var a = load(KEYS.answered, {});
+    if (a.day !== dayKey()) a = { day: dayKey() };
+    return a;
+  }
+  function markAnswered(key) { var a = answeredToday(); a[key] = true; save(KEYS.answered, a); }
+  function renderPrompt(ctx) {
+    var p = ctx.prompt, box = $('prompt');
+    if (!p || !$('sheet').hidden) { box.hidden = true; shownPrompt = null; return; }
+    if (!shownPrompt || shownPrompt.key !== p.key) {
+      shownPrompt = { key: p.key, data: p, shownAt: new Date() };
+      setText('prompt-time', p.start + '–' + p.end);
+      setText('prompt-title', p.title);
+      setText('prompt-note', p.note || '');
+      if (box.hidden) signal();
+    }
+    box.hidden = false;
+  }
+  function answerPrompt(response) {
+    if (!shownPrompt) return;
+    var p = shownPrompt.data, day = dayKey(), resp = new Date();
+    markAnswered(p.key);
+    enqueue({ type: 'prompt', day: day, eventId: p.eventId, title: p.title, scheduled: p.scheduled,
+      shownAt: shownPrompt.shownAt.toISOString(), respondedAt: resp.toISOString(), response: response },
+      { type: 'reminder_response', source: 'station', day: day, scheduled: p.scheduled, response: response === 'accept' ? 'accetta' : 'rifiuta' });
+    $('prompt').hidden = true; shownPrompt = null;
+    if (response === 'accept') startFocus(Math.min(p.minutes, 120), p.title, guessCourse(p.title));
+    else render();
+  }
+  $('prompt-accept').addEventListener('click', function () { answerPrompt('accept'); });
+  $('prompt-reject').addEventListener('click', function () { answerPrompt('reject'); });
+
+  // ---------- fine del focus: corso ed esito, poi una riga in LIFE OS ----------
+  var sheetData = null, sheetCourse = '', sheetResult = '';
+  var RESULT_LABEL = { ok: 'riuscita', partial: 'parziale', failed: 'non riuscita', none: 'nessuna prova' };
+  function openSheet(done) {
+    sheetData = done; sheetCourse = done.course || ''; sheetResult = '';
+    setText('sheet-min', E.fmtDur(done.minutes) + (done.minutes < E.DEFAULTS.focusBlockMinMin ? ' · sotto i ' + E.DEFAULTS.focusBlockMinMin + ' min, non conta per i minimi' : ''));
+    var courses = examCourses().concat(['Altro']);
+    setHtml('sheet-courses', courses.map(function (c) {
+      return '<button type="button" class="chip' + (c === sheetCourse ? ' on' : '') + '" data-c="' + escapeHtml(c) + '">' + escapeHtml(c) + '</button>';
+    }).join(''));
+    var rs = $('sheet-results').children;
+    for (var i = 0; i < rs.length; i++) rs[i].className = 'chip';
+    $('sheet-save').disabled = true;
+    $('prompt').hidden = true;
+    $('sheet').hidden = false;
+  }
+  function sheetReady() { $('sheet-save').disabled = !(sheetCourse && sheetResult); }
+  $('sheet-courses').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('.chip') : null; if (!b) return;
+    sheetCourse = b.getAttribute('data-c');
+    var cs = this.children; for (var i = 0; i < cs.length; i++) cs[i].className = 'chip' + (cs[i] === b ? ' on' : '');
+    sheetReady();
+  });
+  $('sheet-results').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('.chip') : null; if (!b) return;
+    sheetResult = b.getAttribute('data-r');
+    var cs = this.children; for (var i = 0; i < cs.length; i++) cs[i].className = 'chip' + (cs[i] === b ? ' on' : '');
+    sheetReady();
+  });
+  $('sheet-save').addEventListener('click', function () {
+    if (!sheetData) return;
+    var d = sheetData, day = dayKey(d.startedAt);
+    enqueue({ type: 'focus', day: day, course: sheetCourse, minutes: d.minutes, startedAt: d.startedAt.toISOString(),
+      endedAt: d.endedAt.toISOString(), result: sheetResult, block: d.title || '' },
+      { type: 'study_log', source: 'station', day: day, course: sheetCourse, minutes: String(d.minutes),
+        started: d.startedAt.toISOString(), closed_book: RESULT_LABEL[sheetResult] });
+    $('sheet').hidden = true; sheetData = null;
+  });
+  $('sheet-skip').addEventListener('click', function () { $('sheet').hidden = true; sheetData = null; render(); });
+
   // ---------- batteria: la station deve stare in carica ----------
   var battery = null;
   if (navigator.getBattery) {
@@ -311,7 +492,7 @@
   function renderRail(rail) {
     var blocks = $('rail-blocks');
     var html = rail.blocks.map(function (b) {
-      return '<div class="rail-block' + (b.past ? ' past' : '') + (b.current ? ' current' : '') +
+      return '<div class="rail-block cat-' + b.cat + (b.past ? ' past' : '') + (b.current ? ' current' : '') +
         '" style="left:' + b.left.toFixed(2) + '%;width:' + b.width.toFixed(2) + '%"></div>';
     }).join('');
     if (blocks.innerHTML !== html) blocks.innerHTML = html;
@@ -376,6 +557,7 @@
     if (battery && !battery.charging && !st.demo) {
       text = 'non in carica · ' + Math.round(battery.level * 100) + '%'; cls = 'warn';
     }
+    if (pendingCount()) { text = pendingCount() + ' da inviare' + (outboxError() ? ' · ' + outboxError() : ''); cls = 'warn'; }
     if (st.clockWrong) { text = 'ora del telefono errata · collega il Wi-Fi'; cls = 'err'; }
     el.textContent = text || '·';
     el.className = 'status' + (cls ? ' ' + cls : '');
@@ -452,7 +634,7 @@
   });
 
   $('focus-start').addEventListener('click', function () {
-    if (lastCtx && lastCtx.canStartFocus) startFocus(lastCtx.focusMinutes, lastCtx.action.title);
+    if (lastCtx && lastCtx.canStartFocus) startFocus(lastCtx.focusMinutes, lastCtx.headline, lastCtx.action.course || guessCourse(lastCtx.headline));
   });
   $('focus-stop').addEventListener('click', function () { stopFocus(false); });
 

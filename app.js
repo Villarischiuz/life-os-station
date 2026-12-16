@@ -1,0 +1,387 @@
+/*
+ * LIFE OS Station — interfaccia.
+ * Legge lo snapshot (Apps Script o demo), chiede al motore il contesto e lo disegna.
+ * Stato locale (solo su questo dispositivo): configurazione, ultimo snapshot, timer focus.
+ */
+(function () {
+  'use strict';
+
+  var E = window.StationEngine;
+  var KEYS = { cfg: 'station.cfg.v1', snap: 'station.snapshot.v1', focus: 'station.focus.v1' };
+  var REFRESH_MS = 5 * 60 * 1000;
+  var FETCH_TIMEOUT_MS = 20000;
+
+  var $ = function (id) { return document.getElementById(id); };
+  var params = new URLSearchParams(location.search);
+
+  // ---------- tempo (simulabile con ?at=2026-12-16T15:10 per test e screenshot) ----------
+  var offset = 0;
+  if (params.get('at')) {
+    var at = new Date(params.get('at'));
+    if (!isNaN(at.getTime())) offset = at.getTime() - Date.now();
+  }
+  function now() { return new Date(Date.now() + offset); }
+
+  // ---------- storage sicuro ----------
+  function load(key, fallback) {
+    try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
+  }
+  function save(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage bloccato: si lavora in memoria */ }
+  }
+
+  // ---------- configurazione ----------
+  var cfg = load(KEYS.cfg, { endpoint: '', key: '' });
+  // Primo avvio: ?endpoint=…&key=… viene salvato e subito tolto dall'indirizzo.
+  if (params.get('endpoint') || params.get('key')) {
+    cfg.endpoint = params.get('endpoint') || cfg.endpoint;
+    cfg.key = params.get('key') || cfg.key;
+    save(KEYS.cfg, cfg);
+    params.delete('endpoint'); params.delete('key');
+    var qs = params.toString();
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
+  }
+  var forceDemo = params.get('demo') === '1';
+  function demoMode() { return forceDemo || !cfg.endpoint || !cfg.key; }
+
+  // ---------- dati ----------
+  var snapshot = load(KEYS.snap, null);
+  var lastFetch = { ok: null, at: null, error: '' };
+
+  function fetchSnapshot(fresh) {
+    if (demoMode()) {
+      snapshot = window.StationDemo.snapshot(now());
+      lastFetch = { ok: true, at: new Date(), error: '' };
+      render();
+      return Promise.resolve();
+    }
+    var url = cfg.endpoint + (cfg.endpoint.indexOf('?') >= 0 ? '&' : '?') + 'k=' + encodeURIComponent(cfg.key) + (fresh ? '&fresh=1' : '');
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, FETCH_TIMEOUT_MS);
+    return fetch(url, { cache: 'no-store', redirect: 'follow', signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        if (!data || data.error) throw new Error(data && data.error ? data.error : 'risposta vuota');
+        snapshot = data;
+        save(KEYS.snap, data);
+        lastFetch = { ok: true, at: new Date(), error: '' };
+      })
+      .catch(function (err) {
+        lastFetch = { ok: false, at: new Date(), error: String(err && err.message || err) };
+      })
+      .then(function () { clearTimeout(timer); render(); });
+  }
+
+  // ---------- focus timer ----------
+  var focus = load(KEYS.focus, null);
+  function todayKey() { var d = now(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  function focusState() {
+    if (!focus || focus.day !== todayKey()) {
+      // nuovo giorno: il conteggio riparte (un timer ancora aperto viene chiuso)
+      focus = { day: todayKey(), minutesToday: 0, running: false };
+      save(KEYS.focus, focus);
+    }
+    return focus;
+  }
+  var audio = null;
+  function startFocus(minutes, title) {
+    var f = focusState();
+    var t = now().getTime();
+    f.running = true; f.startedAt = t; f.endsAt = t + minutes * 60000; f.title = title; f.minutes = minutes;
+    save(KEYS.focus, f);
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; }
+    render();
+  }
+  function stopFocus(completed) {
+    var f = focusState();
+    if (!f.running) return;
+    var end = completed ? f.endsAt : now().getTime();
+    f.minutesToday += Math.max(0, Math.round((end - f.startedAt) / 60000));
+    f.running = false; f.startedAt = null; f.endsAt = null; f.title = null;
+    save(KEYS.focus, f);
+    if (completed) signal();
+    render();
+  }
+  function signal() {
+    try { if (navigator.vibrate) navigator.vibrate([250, 120, 250]); } catch (e) { /* niente vibrazione */ }
+    if (!audio) return;
+    try {
+      [0, 0.35, 0.7].forEach(function (delay) {
+        var o = audio.createOscillator(), g = audio.createGain();
+        o.frequency.value = 660; o.connect(g); g.connect(audio.destination);
+        var t = audio.currentTime + delay;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+        o.start(t); o.stop(t + 0.3);
+      });
+    } catch (e) { /* audio non disponibile: resta il segnale visivo */ }
+  }
+
+  // ---------- rendering ----------
+  var lastCtx = null;
+  var lastHeadline = '';
+
+  function setText(id, text) {
+    var el = $(id);
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  function render() {
+    var f = focusState();
+    if (f.running && now().getTime() >= f.endsAt) { stopFocus(true); return; }
+    var ctx;
+    try {
+      ctx = E.buildContext(snapshot || { events: [], tasks: [] }, now(), {
+        focus: { running: f.running, endsAt: f.endsAt, title: f.title, minutesToday: f.minutesToday }
+      });
+    } catch (err) {
+      setText('eyebrow', 'Errore');
+      setText('headline', 'Non riesco a leggere i dati');
+      setText('sub', String(err && err.message || err));
+      return;
+    }
+    lastCtx = ctx;
+
+    document.body.className = 'mode-' + ctx.mode;
+    setText('clock', ctx.clock);
+    setText('date', ctx.mode === 'notte' ? ctx.sub : ctx.dateLabel);
+
+    setText('eyebrow', ctx.eyebrow || '');
+    var h = $('headline');
+    if (ctx.headline !== lastHeadline) {
+      h.textContent = ctx.headline;
+      h.classList.toggle('long', ctx.headline.length > 46);
+      h.classList.remove('swap'); void h.offsetWidth; h.classList.add('swap');
+      lastHeadline = ctx.headline;
+    }
+    setText('sub', ctx.mode === 'notte' ? '' : (ctx.sub || ''));
+    setText('reason', ctx.reason || '');
+
+    // bottoni focus
+    var start = $('focus-start'), stop = $('focus-stop');
+    start.hidden = !ctx.canStartFocus;
+    if (ctx.canStartFocus) start.textContent = 'Avvia focus · ' + ctx.focusMinutes + '′';
+    stop.hidden = !f.running;
+
+    renderTimer(f);
+    renderRail(ctx.rail);
+    renderLedger(ctx);
+    renderStatus(ctx);
+    applyBrightness(ctx.mode);
+  }
+
+  function renderTimer(f) {
+    var box = $('timer');
+    if (!f.running) { box.hidden = true; return; }
+    box.hidden = false;
+    var left = Math.max(0, Math.round((f.endsAt - now().getTime()) / 1000));
+    var m = Math.floor(left / 60), s = left % 60;
+    setText('timer-left', m + ':' + (s < 10 ? '0' : '') + s);
+  }
+
+  function renderRail(rail) {
+    var blocks = $('rail-blocks');
+    var html = rail.blocks.map(function (b) {
+      return '<div class="rail-block' + (b.past ? ' past' : '') + (b.current ? ' current' : '') +
+        '" style="left:' + b.left.toFixed(2) + '%;width:' + b.width.toFixed(2) + '%"></div>';
+    }).join('');
+    if (blocks.innerHTML !== html) blocks.innerHTML = html;
+    var ticks = rail.ticks.map(function (t) {
+      return '<span class="rail-tick" style="left:' + t.left.toFixed(2) + '%">' + t.label + '</span>';
+    }).join('');
+    var tk = $('rail-ticks');
+    if (tk.innerHTML !== ticks) tk.innerHTML = ticks;
+    var n = $('rail-now');
+    n.hidden = rail.now === null;
+    if (rail.now !== null) n.style.left = rail.now.toFixed(2) + '%';
+    $('rail-cutoff').style.left = rail.cutoff.toFixed(2) + '%';
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+  }
+
+  function renderLedger(ctx) {
+    var pr = ctx.priorities.map(function (p) {
+      return '<span class="prio"><span class="prio-n">' + p.n + '</span>' + escapeHtml(p.title) + '</span>';
+    }).join('');
+    var el = $('priorities');
+    if (el.innerHTML !== pr) el.innerHTML = pr;
+
+    var note = ctx.notes[0] || '';
+    if (!note && ctx.exams[0]) {
+      var x = ctx.exams[0];
+      note = x.course + ' · ' + (x.days === 0 ? 'oggi' : x.days === 1 ? 'domani' : 'tra ' + x.days + ' giorni');
+    }
+    setText('notes', note);
+
+    var p = ctx.progress, parts = [];
+    if (p.done) parts.push('✓ ' + p.done);
+    if (p.open) parts.push(p.open + (p.open === 1 ? ' aperta' : ' aperte'));
+    if (p.focusMin) parts.push('focus ' + E.fmtDur(p.focusMin) + ' / ' + E.fmtDur(p.focusCap));
+    setText('progress', parts.join('  ·  '));
+  }
+
+  function renderStatus(ctx) {
+    var st = ctx.status, el = $('status'), text = '', cls = '';
+    if (st.demo) text = 'demo';
+    if (lastFetch.ok === false) {
+      text = snapshot ? 'offline · dati di ' + ageLabel(st.ageMin) : 'offline';
+      cls = 'warn';
+    } else if (!st.demo && st.stale) {
+      text = 'dati di ' + ageLabel(st.ageMin); cls = 'warn';
+    }
+    if (st.errors.length) { text = (text ? text + ' · ' : '') + st.errors.join(', ') + ' n.d.'; cls = 'err'; }
+    if (!text && st.lifeosStale) text = 'NOW.md di ' + st.lifeosAgeDays + ' g fa';
+    if (st.clockWrong) { text = 'ora del telefono errata · collega il Wi-Fi'; cls = 'err'; }
+    el.textContent = text || '·';
+    el.className = 'status' + (cls ? ' ' + cls : '');
+  }
+
+  function ageLabel(min) {
+    if (min === null || min === undefined) return '?';
+    if (min < 60) return min + ' min fa';
+    if (min < 48 * 60) return Math.round(min / 60) + ' h fa';
+    return Math.round(min / 1440) + ' g fa';
+  }
+
+  // ---------- luminosità (solo se il browser kiosk espone un'API: Fully Kiosk) ----------
+  var BRIGHTNESS = { notte: 1, sera: 25, impegno: 60, focus: 70, mattina: 80, transizione: 60 };
+  var lastMode = '';
+  function applyBrightness(mode) {
+    if (mode === lastMode) return;
+    lastMode = mode;
+    try {
+      if (window.fully && typeof window.fully.setScreenBrightness === 'function') {
+        window.fully.setScreenBrightness(Math.round(BRIGHTNESS[mode] * 2.55));
+      }
+    } catch (e) { /* API kiosk assente */ }
+  }
+
+  // ---------- anti ritenzione: piccolo spostamento periodico ----------
+  var shifts = [[0, 0], [3, 2], [-2, 3], [2, -3], [-3, -1], [1, 3], [-1, -2]];
+  var shiftIdx = 0;
+  function shift() {
+    shiftIdx = (shiftIdx + 1) % shifts.length;
+    var k = lastCtx && lastCtx.mode === 'notte' ? 6 : 1;
+    var st = $('stage').style;
+    st.setProperty('--shift-x', shifts[shiftIdx][0] * k + 'px');
+    st.setProperty('--shift-y', shifts[shiftIdx][1] * k + 'px');
+  }
+
+  // ---------- schermo sempre acceso ----------
+  var wakeLock = null;
+  function keepAwake() {
+    if (!('wakeLock' in navigator) || wakeLock) return;
+    navigator.wakeLock.request('screen').then(function (l) {
+      wakeLock = l;
+      l.addEventListener('release', function () { wakeLock = null; });
+    }).catch(function () { /* non concesso: ci pensa il browser kiosk */ });
+  }
+
+  // ---------- impostazioni ----------
+  function openSettings() {
+    var form = $('settings-form');
+    form.endpoint.value = cfg.endpoint || '';
+    form.key.value = cfg.key || '';
+    var info = [];
+    info.push('Origine dati: ' + (demoMode() ? 'demo' : 'Apps Script'));
+    if (snapshot && snapshot.generatedAt) info.push('Snapshot: ' + new Date(snapshot.generatedAt).toLocaleString('it-IT'));
+    if (lastFetch.at) info.push('Ultimo tentativo: ' + lastFetch.at.toLocaleTimeString('it-IT') + (lastFetch.ok ? ' ok' : ' errore: ' + lastFetch.error));
+    if (snapshot && snapshot.lifeos && snapshot.lifeos.updated) info.push('NOW.md aggiornato: ' + snapshot.lifeos.updated);
+    $('settings-info').textContent = info.join('\n');
+    $('settings').hidden = false;
+  }
+  function closeSettings() { $('settings').hidden = true; }
+
+  $('status').addEventListener('click', openSettings);
+  $('settings-close').addEventListener('click', closeSettings);
+  $('settings-refresh').addEventListener('click', function () { fetchSnapshot(true).then(openSettings); });
+  $('settings-demo').addEventListener('click', function () {
+    cfg = { endpoint: '', key: '' }; save(KEYS.cfg, cfg); snapshot = null; closeSettings(); fetchSnapshot();
+  });
+  $('settings-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    cfg = { endpoint: ev.target.endpoint.value.trim(), key: ev.target.key.value.trim() };
+    save(KEYS.cfg, cfg);
+    closeSettings();
+    fetchSnapshot(true);
+  });
+
+  $('focus-start').addEventListener('click', function () {
+    if (lastCtx && lastCtx.canStartFocus) startFocus(lastCtx.focusMinutes, lastCtx.action.title);
+  });
+  $('focus-stop').addEventListener('click', function () { stopFocus(false); });
+
+  // ---------- autoriparazione dello zoom ----------
+  // Se la WebView è rimasta ingrandita (zoom forzato per accessibilità, doppio tocco) e nessuno
+  // tocca lo schermo da un minuto, si ricarica: il service worker la serve anche offline.
+  var lastTouch = Date.now();
+  document.addEventListener('pointerdown', function () { lastTouch = Date.now(); }, true);
+  function healZoom() {
+    var vv = window.visualViewport;
+    if (!vv || vv.scale <= 1.05) return;
+    if (Date.now() - lastTouch < 60000 || focusState().running || !$('settings').hidden) return;
+    location.reload();
+  }
+
+  // ---------- cicli ----------
+  function scheduleMinuteTick() {
+    var d = now();
+    setTimeout(function () { render(); healZoom(); scheduleMinuteTick(); }, (60 - d.getSeconds()) * 1000 - d.getMilliseconds() + 50);
+  }
+  setInterval(function () { var f = focusState(); if (f.running) { renderTimer(f); if (now().getTime() >= f.endsAt) render(); } }, 1000);
+  setInterval(function () { fetchSnapshot(false); }, REFRESH_MS);
+  setInterval(shift, 4 * 60 * 1000);
+
+  // ricarica quotidiana alle 04:00 (memoria pulita, nuova versione) se non c'è un focus in corso
+  setInterval(function () {
+    var d = new Date();
+    if (d.getHours() === 4 && d.getMinutes() === 0 && !focusState().running) location.reload();
+  }, 60 * 1000);
+
+  window.addEventListener('online', function () { fetchSnapshot(false); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') { keepAwake(); fetchSnapshot(false); render(); }
+  });
+  document.addEventListener('click', keepAwake, { once: true });
+
+  // ---------- service worker: offline e aggiornamenti automatici ----------
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      setInterval(function () { reg.update().catch(function () {}); }, 60 * 60 * 1000);
+    }).catch(function () { /* senza SW si perde solo l'avvio offline */ });
+    var reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (reloading || focusState().running) return;
+      reloading = true;
+      location.reload();
+    });
+  }
+
+  // ---------- compensazione dello zoom del testo di sistema ----------
+  // Android applica alla WebView la "dimensione carattere" di sistema (sul P20 lite: 130%).
+  // Il layout è in vh, quindi il testo ingrandito sborderebbe: si misura e si compensa.
+  function compensateTextZoom() {
+    var probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;font:100px/1 monospace;white-space:nowrap';
+    probe.textContent = 'M';
+    document.body.appendChild(probe);
+    var zoom = probe.getBoundingClientRect().height / 100;
+    document.body.removeChild(probe);
+    if (zoom > 0.5 && zoom < 3 && Math.abs(zoom - 1) > 0.03) {
+      document.documentElement.style.setProperty('--k', (1 / zoom).toFixed(4));
+    }
+  }
+  compensateTextZoom();
+
+  render();
+  keepAwake();
+  scheduleMinuteTick();
+  fetchSnapshot(false);
+
+  window.Station = { render: render, context: function () { return lastCtx; }, refresh: fetchSnapshot };
+})();

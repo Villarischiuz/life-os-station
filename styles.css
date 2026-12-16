@@ -276,7 +276,7 @@ body {
   color: var(--bg); background: var(--accent); text-align: center; border-radius: 3px; padding: 0.5vh 0;
 }
 
-.wk-side { min-width: 0; }
+.wk-side { min-width: 0; padding-top: 7vh; } /* sotto la barra in alto */
 .exams, .prios { list-style: none; margin: 0; padding: 0; }
 .exams li { display: grid; grid-template-columns: auto 1fr; column-gap: 1.4vw; align-items: baseline; padding: 0.6vh 0; }
 .ex-days { font-family: var(--serif); font-size: calc(9vh * var(--k)); line-height: 1; font-variant-numeric: tabular-nums; min-width: 1.1em; text-align: right; }

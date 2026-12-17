@@ -356,7 +356,8 @@
   setInterval(function () {
     var typing = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
     var limit = page === 3 ? 180000 : 45000;
-    if (page !== 0 && !pinned && !typing && Date.now() - lastTouch > limit) goTo(0);
+    var toolBusy = window.StationTools && window.StationTools.busy && window.StationTools.busy();
+    if (page !== 0 && !pinned && !typing && !toolBusy && Date.now() - lastTouch > limit) goTo(0);
   }, 5000);
 
   // ---------- registro in LIFE OS: coda locale che sopravvive a rete assente e riavvii ----------

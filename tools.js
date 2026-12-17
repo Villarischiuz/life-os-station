@@ -475,5 +475,5 @@
 
   open(current);
   badge();
-  window.StationTools = { breathe: breathe, open: open };
+  window.StationTools = { breathe: breathe, open: open, busy: function () { return ai.busy || ai.state === 'loading' || crono.running; } };
 })();

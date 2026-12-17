@@ -326,6 +326,128 @@
     p.appendChild(act);
   }
 
+
+  // ---------------- Chiedi: IA open source sul telefono (wllama + Qwen 2.5 0.5B) o in cloud (backend) ----------------
+  var AI = {
+    lib: 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.1.0/esm/index.js',
+    wasm: 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.1.0/esm/wasm/wllama.wasm',
+    model: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_0.gguf',
+    sizeMB: 429
+  };
+  var ai = { engine: load('station.ai.engine', 'locale'), task: 'riformula', w: null, state: 'idle', progress: 0, busy: false, idle: null, last: null };
+  var SYSTEM = 'Sei l\'assistente della LIFE OS Station di Francesco, studente della magistrale in Smart Industry Engineering. ' +
+    'Rispondi in italiano, in modo breve e concreto, senza preamboli. Se non sei sicuro di un fatto, dillo.';
+  var TASKS = {
+    riformula: { label: 'Riformula', hint: 'Una nota confusa da rendere chiara', prompt: function (t) { return 'Riscrivi questa nota in modo chiaro e breve (al massimo 2 frasi), mantenendo il significato:\n\n' + t; } },
+    compito: { label: 'Idea → compito', hint: 'Un\'idea da trasformare in un compito per il Calendar', prompt: function (t) { return 'Trasforma questa idea in UN compito concreto: inizia con un verbo, indica cosa produrre e una durata realistica tra 25 e 90 minuti. Una sola riga.\n\nIdea: ' + t; } },
+    domande: { label: '3 domande', hint: 'Argomento, es. macchine a stati di Moore e Mealy', course: true, prompt: function (t, c) { return 'Scrivi 3 domande di ripasso a libro chiuso su questo argomento del corso ' + c + ': una di richiamo, una di applicazione, una sugli errori tipici. Solo le domande, numerate.\n\nArgomento: ' + t; } },
+    riassunto: { label: 'Riassunto di oggi', hint: '', auto: true, prompt: function () { return dayDigest() + '\n\nScrivi un riassunto della giornata in 3 righe: cosa è andato, cosa manca, una sola cosa da preparare per domani. Tono asciutto e incoraggiante, senza giudizi.'; } },
+    libera: { label: 'Libera', hint: 'Una domanda breve', prompt: function (t) { return t; } }
+  };
+  var aiCourse = '';
+
+  function dayDigest() {
+    var c = S.context(); if (!c) return 'Nessun dato sulla giornata.';
+    var done = c.agenda.today.filter(function (i) { return i.past; }).map(function (i) { return i.title; });
+    var m = c.minima, miss = m ? m.items.filter(function (i) { return !i.done; }).map(function (i) { return i.label; }) : [];
+    return 'Dati di oggi (' + c.dateLabel + '):\n- blocchi conclusi: ' + (done.join('; ') || 'nessuno') +
+      '\n- minimi: ' + (m ? m.done + ' di ' + m.total + (miss.length ? ' (mancano: ' + miss.join(', ') + ')' : ' (giornata vinta)') : 'n.d.') +
+      '\n- focus registrato: ' + (m ? m.focusMinToday : 0) + ' minuti' +
+      '\n- primo impegno di domani: ' + (c.agenda.tomorrow[0] ? c.agenda.tomorrow[0].time + ' ' + c.agenda.tomorrow[0].title : 'nessuno');
+  }
+
+  function loadLocal(onState) {
+    if (ai.w || ai.state === 'loading') return Promise.resolve();
+    ai.state = 'loading'; ai.progress = 0; onState();
+    return import(AI.lib).then(function (mod) {
+      ai.w = new mod.Wllama({ default: AI.wasm });
+      return ai.w.loadModelFromUrl(AI.model, {
+        n_ctx: 2048, n_threads: 1,
+        progressCallback: function (p) { ai.progress = p.total ? Math.round(p.loaded / p.total * 100) : 0; onState(); }
+      });
+    }).then(function () { ai.state = 'ready'; onState(); })
+      .catch(function (e) { ai.w = null; ai.state = 'error'; ai.error = String(e && e.message || e); onState(); });
+  }
+  // libera la memoria dopo 5 minuti senza domande (il modello resta salvato sul telefono)
+  function touchIdle() {
+    clearTimeout(ai.idle);
+    ai.idle = setTimeout(function () { if (ai.w && !ai.busy) { try { ai.w.exit(); } catch (e) { /* già chiuso */ } ai.w = null; ai.state = 'idle'; } }, 300000);
+  }
+
+  function ask(prompt, done) {
+    var msgs = [{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt }];
+    var t0 = Date.now();
+    ai.busy = true;
+    if (ai.engine === 'cloud') {
+      S.post({ type: 'ai', messages: msgs, max_tokens: 400 }).then(function (r) {
+        ai.busy = false;
+        done(r.error ? { error: r.error } : { text: r.text, ms: r.ms || Date.now() - t0, tokens: r.tokens, where: 'cloud · ' + r.model });
+      }).catch(function (e) { ai.busy = false; done({ error: String(e && e.message || e) }); });
+      return;
+    }
+    loadLocal(function () {}).then(function () {
+      if (!ai.w) throw new Error(ai.error || 'modello non caricato');
+      var t1 = Date.now();
+      return ai.w.createChatCompletion({ messages: msgs, max_tokens: 160, temperature: 0.3, top_k: 40, top_p: 0.9 }).then(function (r) {
+        var text = r.choices && r.choices[0] ? r.choices[0].message.content : '';
+        var tok = r.usage && r.usage.completion_tokens ? r.usage.completion_tokens : Math.round(text.length / 3.6);
+        ai.busy = false; touchIdle();
+        done({ text: text, ms: Date.now() - t1, loadMs: t1 - t0, tokens: tok, where: 'sul telefono · Qwen 2.5 0.5B' });
+      });
+    }).catch(function (e) { ai.busy = false; done({ error: String(e && e.message || e) }); });
+  }
+
+  function panelChiedi(p) {
+    p.appendChild(head('Chiedi', 'IA open source. Sul telefono: offline e privata, ma lenta e limitata. Cloud: veloce e più capace, i testi passano dal fornitore.'));
+    p.appendChild(chips([{ label: 'Sul telefono', value: 'locale' }, { label: 'Cloud', value: 'cloud' }], ai.engine, function (v) { ai.engine = v; save('station.ai.engine', v); open('chiedi'); }));
+    var status = el('p', 'tl-line');
+    function drawStatus() {
+      if (ai.engine === 'cloud') { status.textContent = 'Modello grande in cloud tramite il backend (serve la chiave Groq).'; return; }
+      status.textContent = ai.state === 'loading' ? 'Preparo il modello… ' + ai.progress + '% (' + AI.sizeMB + ' MB la prima volta, poi resta sul telefono)'
+        : ai.state === 'ready' ? 'Modello pronto sul telefono.'
+        : ai.state === 'error' ? 'Errore: ' + ai.error
+        : 'Modello sul telefono: ' + AI.sizeMB + ' MB, si scarica alla prima domanda e poi resta salvato.';
+    }
+    drawStatus(); p.appendChild(status);
+    var taskBox = chips(Object.keys(TASKS).map(function (k) { return { label: TASKS[k].label, value: k }; }), ai.task, function (v) { ai.task = v; open('chiedi'); });
+    p.appendChild(taskBox);
+    var t = TASKS[ai.task];
+    var ta = null;
+    if (t.course) {
+      var cs = S.examCourses(); if (!aiCourse) aiCourse = cs[0];
+      p.appendChild(chips(cs.map(function (c) { return { label: c, value: c }; }), aiCourse, function (v) { aiCourse = v; }));
+    }
+    if (!t.auto) { ta = el('textarea', 'tl-text'); ta.rows = 2; ta.placeholder = t.hint; p.appendChild(ta); }
+    var out = el('div', 'tl-out'); var stats = el('p', 'tl-dim tl-stats');
+    var act = el('div', 'tl-actions');
+    var go = button('Chiedi', true, function () {
+      var text = ta ? ta.value.trim() : '';
+      if (!t.auto && !text) return;
+      if (ai.busy) return;
+      go.disabled = true; out.textContent = ''; stats.textContent = ai.engine === 'locale' ? 'Sto pensando sul telefono…' : 'Chiedo al cloud…';
+      var tick = setInterval(drawStatus, 500);
+      ask(t.prompt(text, aiCourse), function (r) {
+        clearInterval(tick); drawStatus(); go.disabled = false;
+        if (r.error) { out.textContent = ''; stats.textContent = 'Errore: ' + r.error; return; }
+        out.textContent = r.text.trim();
+        setTimeout(function () { try { stats.scrollIntoView({ behavior: 'smooth', block: 'end' }); } catch (e) { /* vecchio browser */ } }, 50);
+        var s = r.ms / 1000;
+        stats.textContent = r.where + ' · ' + s.toFixed(1) + ' s' + (r.tokens ? ' · ' + r.tokens + ' token · ' + (r.tokens / Math.max(s, 0.1)).toFixed(1) + ' token/s' : '') +
+          (r.loadMs > 1500 ? ' · caricamento ' + (r.loadMs / 1000).toFixed(0) + ' s' : '');
+        ai.last = { task: ai.task, text: out.textContent };
+      });
+    });
+    act.appendChild(go);
+    if (ai.task === 'riformula' || ai.task === 'compito') {
+      act.appendChild(button('Salva in LIFE OS', false, function () {
+        if (!out.textContent) return;
+        S.enqueue({ type: 'note', day: S.dayKey(), kind: 'idea', text: out.textContent }, { type: 'note', source: 'station', day: S.dayKey() });
+        S.toast(S.demo() ? 'Modalità demo: la nota non viene inviata.' : 'Salvata in LIFE OS tra le note da smistare.');
+      }));
+    }
+    p.appendChild(act); p.appendChild(out); p.appendChild(stats);
+  }
+
   // ---------------- PC ----------------
   function panelPC(p) {
     p.appendChild(head('PC', 'In arrivo: aprire dalla station gli spazi di lavoro del Command Center (cartelle, VS Code, Claude) quando il PC è acceso.'));
@@ -334,7 +456,7 @@
 
   // ---------------- navigazione tra gli strumenti ----------------
   var panels = { timer: panelTimer, prova: panelProva, crono: panelCrono, respiro: panelRespiro, suono: panelSuono,
-    promemoria: panelPromemoria, cattura: panelCattura, domani: panelDomani, pc: panelPC };
+    promemoria: panelPromemoria, cattura: panelCattura, domani: panelDomani, pc: panelPC, chiedi: panelChiedi };
   var current = new URLSearchParams(location.search).get('tool') || load(KEY.tool, 'timer');   // ?tool= per test e screenshot
   if (!panels[current]) current = 'timer';
   function open(tool) {

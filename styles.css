@@ -513,3 +513,18 @@ body {
 .accent-electronics { --accent: var(--c-electronics); }
 .accent-dynamics { --accent: var(--c-dynamics); }
 .accent-process { --accent: var(--c-process); }
+
+.tl-out {
+  max-height: 30vh; overflow-y: auto; touch-action: pan-y; white-space: pre-wrap;
+  font-size: calc(3.6vh * var(--k)); line-height: 1.35; color: var(--ink);
+}
+.tl-out:empty { display: none; }
+.tl-stats { margin: 0; font-size: calc(2.7vh * var(--k)); }
+.tl-panel .chips { gap: 1vw; }
+.tl-panel .chip { height: 8vh; min-height: 34px; font-size: calc(3.1vh * var(--k)); padding: 0 2vh; }
+/* 10 strumenti devono stare in 360 px */
+.tl-list button { font-size: calc(3.5vh * var(--k)); padding: 0.5vh 0; min-height: 26px; }
+.tl-list .label { margin-bottom: 0.8vh; }
+/* i pannelli lunghi (Chiedi) scorrono in verticale; lo swipe orizzontale resta per le pagine */
+.tl-panel { overflow-y: auto; touch-action: pan-y; max-height: calc(100dvh - 11.5vh); padding-bottom: 2vh; }
+.tl-out { max-height: none; }

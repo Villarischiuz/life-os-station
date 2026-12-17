@@ -781,6 +781,11 @@
     startTimer: startFocus, stopTimer: function () { stopFocus(false); }, timer: focusState,
     enqueue: enqueue, alert: showAlert, toast: toast, signal: signal, now: now, dayKey: dayKey,
     examCourses: function () { return examCourses(); }, demo: demoMode, goTo: goTo,
-    snapshot: function () { return snapshot; }
+    snapshot: function () { return snapshot; },
+    post: function (body) {
+      if (demoMode()) return Promise.resolve({ error: 'modalità demo: backend non collegato' });
+      return fetch(cfg.endpoint, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(Object.assign({ k: cfg.key }, body)) }).then(function (r) { return r.json(); });
+    }
   };
 })();

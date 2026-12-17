@@ -87,11 +87,29 @@
           <div id="study-week" class="study-week"></div>
         </aside>
       </section>
+
+      <!-- 4 · STRUMENTI -->
+      <section class="page page-tools" aria-label="Strumenti">
+        <nav class="tl-list" id="tool-list">
+          <div class="label">Strumenti</div>
+          <button type="button" data-tool="timer">Timer</button>
+          <button type="button" data-tool="prova">Prova a tempo</button>
+          <button type="button" data-tool="crono">Cronometro</button>
+          <button type="button" data-tool="respiro">Respiro</button>
+          <button type="button" data-tool="suono">Suono</button>
+          <button type="button" data-tool="promemoria">Promemoria</button>
+          <button type="button" data-tool="cattura">Cattura</button>
+          <button type="button" data-tool="domani">Domani pronto</button>
+          <button type="button" data-tool="pc">PC</button>
+        </nav>
+        <div class="tl-panel" id="tool-panel"></div>
+      </section>
     </div>
 
     <div class="topbar">
       <span id="wx-mini" class="wx-mini"></span>
-      <span id="dots" class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="reminder-badge" class="reminder-badge" hidden></span>
+      <span id="dots" class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <button id="status" class="status" type="button" aria-label="Stato e impostazioni"></button>
     </div>
   </main>
@@ -131,6 +149,25 @@
     </div>
   </div>
 
+  <!-- avviso generico: fine timer, promemoria, pausa guidata -->
+  <div id="alert" class="overlay" hidden>
+    <div class="overlay-panel">
+      <h2 id="alert-title" class="overlay-title"></h2>
+      <p id="alert-line" class="overlay-line"></p>
+      <div id="alert-actions" class="overlay-actions"></div>
+    </div>
+  </div>
+
+  <!-- respiro guidato -->
+  <div id="breathe" class="overlay breathe" hidden>
+    <div class="br-circle" id="br-circle"></div>
+    <div class="br-word" id="br-word">Inspira</div>
+    <div class="br-left" id="br-left"></div>
+    <button id="br-stop" class="btn btn-quiet br-stop" type="button">Basta così</button>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
   <div id="settings" class="settings" hidden>
     <form id="settings-form" class="settings-panel">
       <h2>Station</h2>
@@ -154,5 +191,6 @@
   <script src="demo.js"></script>
   <script src="icons.js"></script>
   <script src="app.js"></script>
+  <script src="tools.js"></script>
 </body>
 </html>

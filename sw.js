@@ -3,10 +3,10 @@
  * I dati NON passano da qui: l'ultimo snapshot è salvato da app.js nel localStorage.
  * Aumentare VERSION a ogni rilascio: i dispositivi aggiornano da soli e ricaricano.
  */
-var VERSION = 'station-v7';
+var VERSION = 'station-v8';
 var SHELL = [
   './', 'index.html', 'styles.css', 'engine.js', 'demo.js', 'icons.js', 'app.js',
-  'manifest.webmanifest', 'icon.svg',
+  'tools.js', 'manifest.webmanifest', 'icon.svg',
   'fonts/instrument-serif.woff2', 'fonts/instrument-serif-italic.woff2', 'fonts/inter-tight.woff2'
 ];
 

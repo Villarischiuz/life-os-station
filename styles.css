@@ -437,3 +437,62 @@ body {
 .wk-side .prios li { margin-bottom: 0.6vh; }
 .wk-side .prio-next { -webkit-line-clamp: 1; }
 .wk-side .study-week { margin-top: 0; }
+
+/* ================= 4 · STRUMENTI ================= */
+.page-tools { display: grid; grid-template-columns: 31% 1fr; column-gap: 5vw; }
+.tl-list { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.tl-list button {
+  font: 400 calc(4vh * var(--k))/1.1 var(--sans); color: var(--muted); background: none; border: 0;
+  padding: 0.85vh 0; text-align: left; min-height: 30px; touch-action: manipulation; cursor: pointer;
+}
+.tl-list button.on { color: var(--ink); }
+.tl-list button.on::before { content: ''; display: inline-block; width: 1.4vw; height: 2px; background: var(--accent); vertical-align: 0.3em; margin-right: 0.8vw; }
+.tl-panel { min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; padding-top: 0.4vh; }
+.tl-title { font-family: var(--serif); font-size: calc(7.5vh * var(--k)); line-height: 1; }
+.tl-line { margin: 0; font-size: calc(3.3vh * var(--k)); line-height: 1.3; color: var(--muted); max-width: 62ch; }
+.tl-dim { color: var(--faint); }
+.tl-big {
+  font-weight: 300; font-size: calc(15vh * var(--k)); line-height: 0.95; letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.tl-row { display: flex; align-items: center; gap: 3vw; }
+.tl-adj { display: flex; gap: 1vw; }
+.tl-adj .btn { padding: 0 2.2vh; height: 8vh; min-height: 36px; font-size: calc(3.2vh * var(--k)); }
+.tl-actions { display: flex; gap: 1.6vw; flex-wrap: wrap; margin-top: 0.6vh; }
+.tl-input, .tl-text {
+  width: 100%; font: calc(3.6vh * var(--k)) var(--sans); color: var(--ink); background: #161513;
+  border: 1px solid var(--faint); border-radius: 10px; padding: 1.4vh 1.4vw; resize: none;
+  user-select: text; -webkit-user-select: text; touch-action: manipulation;
+}
+.tl-input:focus, .tl-text:focus { outline: none; border-color: var(--accent); }
+.tl-event { font-size: calc(3.8vh * var(--k)); color: var(--ink-2); }
+.tl-laps { list-style: none; margin: 0; padding: 0; }
+.tl-laps li {
+  display: flex; align-items: center; gap: 2vw; justify-content: space-between;
+  font-size: calc(3.4vh * var(--k)); color: var(--ink-2); padding: 0.6vh 0; border-bottom: 1px solid var(--hair);
+  font-variant-numeric: tabular-nums;
+}
+.tl-laps li .chip { height: 6vh; min-height: 30px; }
+
+/* ================= respiro guidato ================= */
+.breathe { flex-direction: column; gap: 4vh; }
+.br-circle {
+  width: 26vh; height: 26vh; border-radius: 50%;
+  background: radial-gradient(circle, rgba(134, 183, 200, 0.35) 0%, rgba(134, 183, 200, 0.08) 70%);
+  box-shadow: 0 0 0 1px rgba(134, 183, 200, 0.4);
+  transform: scale(0.75); transition: transform 4s ease-in-out;
+}
+.br-circle.big { transform: scale(1.45); }
+.br-word { font-family: var(--serif); font-size: calc(9vh * var(--k)); }
+.br-left { font-size: calc(3vh * var(--k)); color: var(--muted); }
+.br-stop { position: absolute; bottom: 5vh; right: 5vw; }
+
+/* ================= avviso breve e promemoria ================= */
+.toast {
+  position: fixed; top: 3vh; left: 50%; transform: translateX(-50%); z-index: 30;
+  background: #1c1a17; color: var(--ink); border: 1px solid var(--faint); border-radius: 999px;
+  padding: 1.6vh 3vw; font-size: calc(3.4vh * var(--k)); max-width: 80vw; text-align: center;
+  animation: swap 400ms cubic-bezier(.2,.7,.2,1);
+}
+.reminder-badge { font-size: calc(2.8vh * var(--k)); color: var(--accent); font-variant-numeric: tabular-nums; }
+.mode-notte .toast { display: none; }

@@ -607,10 +607,31 @@
       }
       case 'focus': {
         if (k.focus.running) {
-          ctx.eyebrow = 'Focus in corso';
-          ctx.headline = k.focus.title || ctx.action.title;
-          ctx.sub = 'fino alle ' + fmtTime(new Date(k.focus.endsAt)) + (next && sameDay(next.start, now) ? ' · poi ' + nextLabel : '');
-          ctx.reason = 'Un solo compito. Il resto aspetta.';
+          // il timer può essere un focus, una prova a tempo, una pausa o un timer libero
+          var kind = k.focus.kind || 'focus';
+          var until = 'fino alle ' + fmtTime(new Date(k.focus.endsAt));
+          var then = next && sameDay(next.start, now) ? ' · poi ' + nextLabel : '';
+          if (kind === 'pausa') {
+            ctx.eyebrow = 'Pausa';
+            ctx.headline = 'Stacca davvero';
+            ctx.sub = until;
+            ctx.reason = 'Alzati, bevi, guarda lontano. Niente telefono.';
+          } else if (kind === 'timer') {
+            ctx.eyebrow = 'Timer';
+            ctx.headline = k.focus.title || 'Timer';
+            ctx.sub = until + then;
+            ctx.reason = '';
+          } else if (kind === 'prova') {
+            ctx.eyebrow = 'Prova a tempo';
+            ctx.headline = k.focus.title || 'Prova a tempo';
+            ctx.sub = until;
+            ctx.reason = 'Come all\'esame: niente appunti, niente aiuti.';
+          } else {
+            ctx.eyebrow = 'Focus in corso';
+            ctx.headline = k.focus.title || ctx.action.title;
+            ctx.sub = until + then;
+            ctx.reason = 'Un solo compito. Il resto aspetta.';
+          }
         } else if (k.focusLeft < cfg.minFocusMin) {
           ctx.eyebrow = 'Tetto raggiunto';
           ctx.headline = fmtDur(cfg.focusCapMin) + ' di focus fatte: basta così';

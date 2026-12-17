@@ -89,11 +89,14 @@
     return focus;
   }
   var audio = null;
-  function startFocus(minutes, title, course) {
+  // kind: 'focus' (registrato), 'prova' (prova a tempo, registrata), 'pausa', 'timer' (libero)
+  function startFocus(minutes, title, course, kind) {
     var f = focusState();
     var t = now().getTime();
     f.running = true; f.startedAt = t; f.endsAt = t + minutes * 60000; f.title = title; f.minutes = minutes;
+    f.kind = kind || 'focus'; f.checks = {};
     f.course = course || guessCourse(title);
+    document.dispatchEvent(new CustomEvent('station:timer', { detail: { state: 'start', kind: f.kind } }));
     save(KEYS.focus, f);
     try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; }
     render();
@@ -103,13 +106,42 @@
     if (!f.running) return;
     var end = completed ? f.endsAt : now().getTime();
     var mins = Math.max(0, Math.round((end - f.startedAt) / 60000));
-    f.minutesToday += mins;
-    var done = { startedAt: new Date(f.startedAt), endedAt: new Date(end), minutes: mins, title: f.title, course: f.course };
-    f.running = false; f.startedAt = null; f.endsAt = null; f.title = null; f.course = null;
+    var kind = f.kind || 'focus';
+    if (kind === 'focus' || kind === 'prova') f.minutesToday += mins;
+    var done = { startedAt: new Date(f.startedAt), endedAt: new Date(end), minutes: mins, title: f.title,
+      course: f.course, kind: kind, planned: f.minutes };
+    f.running = false; f.startedAt = null; f.endsAt = null; f.title = null; f.course = null; f.kind = null;
     save(KEYS.focus, f);
+    document.dispatchEvent(new CustomEvent('station:timer', { detail: { state: 'stop', kind: kind } }));
     if (completed) signal();
-    if (mins >= 5) openSheet(done);   // sotto i 5 minuti non c'è nulla da registrare
+    if ((kind === 'focus' || kind === 'prova') && mins >= 5) openSheet(done);   // sotto i 5 minuti non c'è nulla da registrare
+    else if (completed && kind === 'pausa') showAlert('Pausa finita', 'Si riparte: un compito alla volta.', [{ label: 'Ok', primary: true }]);
+    else if (completed && kind === 'timer') showAlert('Tempo scaduto', done.title || 'Timer', [{ label: 'Ok', primary: true }]);
     render();
+  }
+
+  // ---------- avviso a tutto schermo riutilizzabile ----------
+  function showAlert(title, line, buttons) {
+    setText('alert-title', title);
+    setText('alert-line', line || '');
+    var box = $('alert-actions');
+    box.innerHTML = '';
+    (buttons || [{ label: 'Ok', primary: true }]).forEach(function (b) {
+      var el = document.createElement('button');
+      el.type = 'button'; el.className = 'btn' + (b.primary ? '' : ' btn-quiet'); el.textContent = b.label;
+      el.addEventListener('click', function () { $('alert').hidden = true; if (b.run) b.run(); render(); });
+      box.appendChild(el);
+    });
+    $('alert').hidden = false;
+  }
+
+  // ---------- avviso breve in alto ----------
+  var toastTimer = null;
+  function toast(text) {
+    var el = $('toast');
+    el.textContent = text; el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 9000);
   }
   function signal() {
     try { if (navigator.vibrate) navigator.vibrate([250, 120, 250]); } catch (e) { /* niente vibrazione */ }
@@ -143,7 +175,7 @@
       var snap = Object.assign({ events: [], tasks: [] }, snapshot || {});
       snap.captures = mergedCaptures();
       ctx = E.buildContext(snap, now(), {
-        focus: { running: f.running, endsAt: f.endsAt, title: f.title, minutesToday: f.minutesToday },
+        focus: { running: f.running, endsAt: f.endsAt, title: f.title, minutesToday: f.minutesToday, kind: f.kind },
         answered: answeredToday()
       });
     } catch (err) {
@@ -280,7 +312,7 @@
   }
 
   // ---------- pagine e swipe ----------
-  var page = 0, PAGES = 3;
+  var page = 0, PAGES = 4;
   var pinned = params.get('page');
   if (pinned) page = Math.max(0, Math.min(PAGES - 1, Number(pinned) || 0));
   function goTo(i) {
@@ -312,7 +344,13 @@
     });
   })();
   // dopo 45 s senza tocchi si torna su "Adesso"
-  setInterval(function () { if (page !== 0 && !pinned && Date.now() - lastTouch > 45000) goTo(0); }, 5000);
+  document.addEventListener('keydown', function () { lastTouch = Date.now(); }, true);
+  document.addEventListener('input', function () { lastTouch = Date.now(); }, true);
+  setInterval(function () {
+    var typing = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+    var limit = page === 3 ? 180000 : 45000;
+    if (page !== 0 && !pinned && !typing && Date.now() - lastTouch > limit) goTo(0);
+  }, 5000);
 
   // ---------- registro in LIFE OS: coda locale che sopravvive a rete assente e riavvii ----------
   var outbox = load(KEYS.outbox, []);
@@ -460,11 +498,21 @@
     if (!sheetData) return;
     var d = sheetData, day = dayKey(d.startedAt);
     enqueue({ type: 'focus', day: day, course: sheetCourse, minutes: d.minutes, startedAt: d.startedAt.toISOString(),
-      endedAt: d.endedAt.toISOString(), result: sheetResult, block: d.title || '' },
+      endedAt: d.endedAt.toISOString(), result: sheetResult, block: d.title || '', mode: d.kind, planned: d.planned },
       { type: 'study_log', source: 'station', day: day, course: sheetCourse, minutes: String(d.minutes),
         started: d.startedAt.toISOString(), closed_book: RESULT_LABEL[sheetResult] });
     $('sheet').hidden = true; sheetData = null;
+    offerBreak();
   });
+  // pausa guidata: dopo un focus registrato, una pausa vera o due minuti di respiro
+  function offerBreak() {
+    showAlert('Registrato. Ora una pausa?', 'Alzati, bevi, guarda lontano: il prossimo blocco rende di più.', [
+      { label: 'No', run: function () {} },
+      { label: 'Respiro 2′', run: function () { if (window.StationTools) window.StationTools.breathe(2); } },
+      { label: 'Pausa 10′', run: function () { startFocus(10, 'Pausa', '', 'pausa'); } },
+      { label: 'Pausa 5′', primary: true, run: function () { startFocus(5, 'Pausa', '', 'pausa'); } }
+    ]);
+  }
   $('sheet-skip').addEventListener('click', function () { $('sheet').hidden = true; sheetData = null; render(); });
 
   // ---------- batteria: la station deve stare in carica ----------
@@ -484,7 +532,9 @@
     box.hidden = false;
     var left = Math.max(0, Math.round((f.endsAt - now().getTime()) / 1000));
     var m = Math.floor(left / 60), s = left % 60;
-    setText('timer-left', m + ':' + (s < 10 ? '0' : '') + s);
+    var h = Math.floor(m / 60);
+    setText('timer-left', (h ? h + ':' + ('0' + (m % 60)).slice(-2) : m) + ':' + (s < 10 ? '0' : '') + s);
+    setText('timer-label', { focus: 'focus', prova: 'prova a tempo', pausa: 'pausa', timer: 'timer' }[f.kind || 'focus']);
     var total = (f.endsAt - f.startedAt) / 1000;
     $('timer-bar').style.width = (total > 0 ? Math.min(100, (1 - left / total) * 100) : 0).toFixed(1) + '%';
   }
@@ -655,7 +705,20 @@
     var d = now();
     setTimeout(function () { render(); healZoom(); scheduleMinuteTick(); }, (60 - d.getSeconds()) * 1000 - d.getMilliseconds() + 50);
   }
-  setInterval(function () { var f = focusState(); if (f.running) { renderTimer(f); if (now().getTime() >= f.endsAt) render(); } }, 1000);
+  setInterval(function () {
+    var f = focusState();
+    if (!f.running) return;
+    renderTimer(f);
+    if (f.kind === 'prova') {
+      var left = (f.endsAt - now().getTime()) / 60000, total = (f.endsAt - f.startedAt) / 60000;
+      f.checks = f.checks || {};
+      [['meta', total / 2, 'Metà tempo: controlla dove sei e cosa manca.'], ['q15', 15, 'Ultimi 15 minuti: chiudi e ricontrolla.'],
+       ['q5', 5, 'Ultimi 5 minuti.']].forEach(function (c) {
+        if (!f.checks[c[0]] && total > c[1] + 1 && left <= c[1]) { f.checks[c[0]] = true; save(KEYS.focus, f); signal(); toast(c[2]); }
+      });
+    }
+    if (now().getTime() >= f.endsAt) render();
+  }, 1000);
   setInterval(function () { fetchSnapshot(false); }, REFRESH_MS);
   setInterval(shift, 4 * 60 * 1000);
 
@@ -706,5 +769,11 @@
   scheduleMinuteTick();
   fetchSnapshot(false);
 
-  window.Station = { render: render, context: function () { return lastCtx; }, refresh: fetchSnapshot };
+  window.Station = {
+    render: render, context: function () { return lastCtx; }, refresh: fetchSnapshot,
+    startTimer: startFocus, stopTimer: function () { stopFocus(false); }, timer: focusState,
+    enqueue: enqueue, alert: showAlert, toast: toast, signal: signal, now: now, dayKey: dayKey,
+    examCourses: function () { return examCourses(); }, demo: demoMode, goTo: goTo,
+    snapshot: function () { return snapshot; }
+  };
 })();

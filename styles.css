@@ -496,3 +496,20 @@ body {
 }
 .reminder-badge { font-size: calc(2.8vh * var(--k)); color: var(--accent); font-variant-numeric: tabular-nums; }
 .mode-notte .toast { display: none; }
+
+/* ================= colori dei corsi (17/12/2026) ================= */
+:root { --c-electronics: #6fa8e0; --c-dynamics: #6fc49a; --c-process: #ee9256; --c-study: #d6bf92; }
+.course-electronics, .course-a-electronics { --cat: var(--c-electronics); }
+.course-dynamics, .course-a-dynamics { --cat: var(--c-dynamics); }
+.course-process, .course-a-process { --cat: var(--c-process); }
+.course-b-electronics { --cat2: var(--c-electronics); }
+.course-b-dynamics { --cat2: var(--c-dynamics); }
+.course-b-process { --cat2: var(--c-process); }
+.rail-block.duo, .wk-block.duo { background: linear-gradient(90deg, var(--cat) 0 50%, var(--cat2) 50% 100%); }
+.wk-block.duo { background: linear-gradient(180deg, var(--cat) 0 50%, var(--cat2) 50% 100%); }
+.ag-list li.duo .ag-title::before { background: linear-gradient(90deg, var(--cat) 0 50%, var(--cat2) 50% 100%); }
+.exams li.course .ex-days { color: var(--cat); }
+.ag-list li.exam.course .ag-title { color: var(--cat); }
+.accent-electronics { --accent: var(--c-electronics); }
+.accent-dynamics { --accent: var(--c-dynamics); }
+.accent-process { --accent: var(--c-process); }

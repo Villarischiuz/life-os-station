@@ -52,6 +52,13 @@
     carePattern: '\\b(cane|calcio|palestra|sport|corsa|camminata|movimento|allenamento)\\b',
     promptWindowMin: 30,           // il promemoria del blocco resta visibile per i primi 30 minuti
 
+    // corsi riconosciuti nei titoli, con il loro colore (scelta del 17/12/2026)
+    courses: [
+      { key: 'electronics', match: '\\belectronic|\\belettronic', color: 'blu' },
+      { key: 'dynamics', match: '\\bdynamic|\\bdinamic', color: 'verde' },
+      { key: 'process', match: '\\bprocess plant|\\bprocess\\b|\\bimpiant', color: 'arancione' }
+    ],
+
     // ore di studio settimanali per fase — STUDY_PLAN §8 (23/11/2026)
     weeklyStudyTargets: [
       { from: '2026-11-24', hours: 17 },   // A — lezioni in corso
@@ -177,7 +184,7 @@
       var d = dayDiff(now, e.start);
       return re.test(e.title) && d >= 0 && d <= cfg.examHorizonDays;
     }).map(function (e) {
-      return { title: e.title, course: courseName(e.title, re), date: e.start, days: dayDiff(now, e.start) };
+      return { title: e.title, course: courseName(e.title, re), courses: coursesOf(e.title, cfg), date: e.start, days: dayDiff(now, e.start) };
     }).filter(function (x) {
       if (seen[x.course]) return false;
       seen[x.course] = true;
@@ -272,6 +279,7 @@
         width: Math.max(0.6, (b - a) / span * 100),
         title: ev.title,
         cat: categoryOf(ev.title, cfg),
+        courses: coursesOf(ev.title, cfg),
         past: ev.end <= now,
         current: ev.start <= now && ev.end > now
       };
@@ -314,7 +322,7 @@
   function agendaFor(events, now, re, cfg) {
     function item(e) {
       return {
-        title: e.title, note: e.note, allDay: e.allDay, exam: re.test(e.title), cat: categoryOf(e.title, cfg),
+        title: e.title, note: e.note, allDay: e.allDay, exam: re.test(e.title), cat: categoryOf(e.title, cfg), courses: coursesOf(e.title, cfg),
         time: e.allDay ? 'tutto il giorno' : fmtTime(e.start),
         end: e.allDay ? '' : fmtTime(e.end),
         minutes: e.allDay ? 0 : diffMin(e.start, e.end),
@@ -349,7 +357,7 @@
         allDay: evs.filter(function (x) { return x.allDay && !re.test(x.title); }).map(function (x) { return x.title; }),
         blocks: evs.filter(function (x) { return !x.allDay; }).map(function (x) {
           var a = Math.max(s, minuteOfDay(x.start)), b = Math.min(e, sameDay(x.end, day) ? minuteOfDay(x.end) : e);
-          return { top: (a - s) / span * 100, height: Math.max(1.5, (b - a) / span * 100), title: x.title, past: x.end <= now, exam: re.test(x.title), cat: categoryOf(x.title, cfg) };
+          return { top: (a - s) / span * 100, height: Math.max(1.5, (b - a) / span * 100), title: x.title, past: x.end <= now, exam: re.test(x.title), cat: categoryOf(x.title, cfg), courses: coursesOf(x.title, cfg) };
         }),
         busyMin: evs.reduce(function (sum, x) { return sum + (x.allDay ? 0 : diffMin(x.start, x.end)); }, 0),
         studyMin: evs.reduce(function (sum, x) { return sum + (!x.allDay && categoryOf(x.title, cfg) === 'study' ? diffMin(x.start, x.end) : 0); }, 0),
@@ -372,6 +380,15 @@
   }
 
   // ---------- categorie, minimi del giorno, promemoria, studio settimanale ----------
+
+  // corsi citati nel titolo, nell'ordine in cui compaiono (es. "Process Plant + Dynamics" → process, dynamics)
+  function coursesOf(title, cfg) {
+    var t = String(title || '');
+    return cfg.courses.map(function (c) {
+      var m = new RegExp(c.match, 'i').exec(t);
+      return m ? { key: c.key, at: m.index } : null;
+    }).filter(Boolean).sort(function (a, b) { return a.at - b.at; }).map(function (c) { return c.key; });
+  }
 
   function categoryOf(title, cfg) {
     var t = String(title || '');
@@ -573,6 +590,9 @@
     };
 
     describe(ctx, { now: now, today: today, tomorrow: tomorrow, cutoff: cutoff, cfg: cfg, focus: focus, events: timed, focusLeft: focusLeft });
+    // corso "di adesso": dà il colore all'accento della pagina
+    var src = focus.running ? (focus.title || '') : current ? current.title : (mode === 'focus' || mode === 'mattina') && action.course ? action.course : '';
+    ctx.courseKey = coursesOf(src, cfg)[0] || '';
     ctx.notes = notesFor(ctx, { now: now, cutoff: cutoff, cfg: cfg, todayTimed: todayTimed });
     return ctx;
   }
@@ -774,6 +794,6 @@
     fmtDur: fmtDur,
     fmtDate: fmtDate,
     parseWhen: parseWhen,
-    _internal: { classifyTasks: classifyTasks, findExams: findExams, pickAction: pickAction, shorten: shorten, hm: hm, categoryOf: categoryOf }
+    _internal: { classifyTasks: classifyTasks, findExams: findExams, pickAction: pickAction, shorten: shorten, hm: hm, categoryOf: categoryOf, coursesOf: coursesOf }
   };
 });

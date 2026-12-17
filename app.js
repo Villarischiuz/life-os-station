@@ -186,7 +186,7 @@
     }
     lastCtx = ctx;
 
-    document.body.className = 'mode-' + ctx.mode + (ctx.sun ? ' sky-' + ctx.sun.phase : '');
+    document.body.className = 'mode-' + ctx.mode + (ctx.sun ? ' sky-' + ctx.sun.phase : '') + (ctx.courseKey && ctx.mode !== 'notte' ? ' accent-' + ctx.courseKey : '');
     if (ctx.mode === 'notte' && page !== 0) goTo(0);
     setText('clock', ctx.clock);
     setText('date', ctx.mode === 'notte' ? ctx.sub : ctx.dateLabel);
@@ -224,6 +224,13 @@
   var WD = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
   var MO = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 
+  // colore del corso: "course-electronics", oppure due corsi a metà ("duo course-a-x course-b-y")
+  function courseCls(list) {
+    if (!list || !list.length) return '';
+    if (list.length === 1) return ' course course-' + list[0];
+    return ' course duo course-a-' + list[0] + ' course-b-' + list[1];
+  }
+
   function setHtml(id, html) { var el = $(id); if (el.innerHTML !== html) el.innerHTML = html; }
 
   function agendaRows(items, max, withNotes, summary) {
@@ -236,7 +243,7 @@
       if (!items.length) return html + '<li class="free"><span>' + escapeHtml(summary.free) + '</span><span></span></li>';
     }
     return html + items.slice(0, max).map(function (it) {
-      var cls = 'cat-' + it.cat + ' ' + (it.past ? 'past ' : '') + (it.current ? 'current ' : '') + (it.exam ? 'exam' : '');
+      var cls = 'cat-' + it.cat + courseCls(it.courses) + ' ' + (it.past ? 'past ' : '') + (it.current ? 'current ' : '') + (it.exam ? 'exam' : '');
       var dur = it.minutes ? E.fmtDur(it.minutes) : '';
       var note = it.note && ((withNotes && it.current) || withNotes === 'first' && it === items[0]) ? '<span class="ag-note">' + escapeHtml(it.note) + '</span>' : '';
       return '<li class="' + cls + '"><span class="ag-time">' + escapeHtml(it.time) + '</span>' +
@@ -283,7 +290,7 @@
     setHtml('week', ctx.week.map(function (d, i) {
       var wx = d.weather ? window.StationIcons.weather(d.weather.code, true).icon + '<span>' + d.weather.max + '°</span>' : '';
       var blocks = d.blocks.map(function (b) {
-        return '<div class="wk-block cat-' + b.cat + (b.past ? ' past' : '') + '" style="top:' + b.top.toFixed(1) + '%;height:' + b.height.toFixed(1) + '%"></div>';
+        return '<div class="wk-block cat-' + b.cat + courseCls(b.courses) + (b.past ? ' past' : '') + '" style="top:' + b.top.toFixed(1) + '%;height:' + b.height.toFixed(1) + '%"></div>';
       }).join('');
       return '<div class="wk-day' + (i === 0 ? ' today' : '') + (d.weekend ? ' weekend' : '') + '">' +
         '<div class="wk-label">' + d.label + '</div><div class="wk-num">' + d.num + '</div>' +
@@ -295,7 +302,7 @@
 
     setHtml('exams', ctx.exams.length ? ctx.exams.slice(0, 3).map(function (x) {
       var dt = x.date;
-      return '<li><span class="ex-days">' + x.days + '</span><span class="ex-what">' + escapeHtml(x.course) +
+      return '<li class="' + courseCls(x.courses) + '"><span class="ex-days">' + x.days + '</span><span class="ex-what">' + escapeHtml(x.course) +
         '<span class="ex-when">' + (x.days === 1 ? 'giorno' : 'giorni') + ' · ' + dt.getDate() + ' ' + MO[dt.getMonth()].slice(0, 3) + '</span></span></li>';
     }).join('') : '<li class="empty">Nessun esame in calendario</li>');
 
@@ -542,7 +549,7 @@
   function renderRail(rail) {
     var blocks = $('rail-blocks');
     var html = rail.blocks.map(function (b) {
-      return '<div class="rail-block cat-' + b.cat + (b.past ? ' past' : '') + (b.current ? ' current' : '') +
+      return '<div class="rail-block cat-' + b.cat + courseCls(b.courses) + (b.past ? ' past' : '') + (b.current ? ' current' : '') +
         '" style="left:' + b.left.toFixed(2) + '%;width:' + b.width.toFixed(2) + '%"></div>';
     }).join('');
     if (blocks.innerHTML !== html) blocks.innerHTML = html;

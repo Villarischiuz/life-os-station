@@ -460,9 +460,9 @@
   }
 
   // ---------------- navigazione tra gli strumenti ----------------
-  var panels = { sessione: function (p) { window.StationStudy.panel(p, { head: head, chips: chips, button: button, el: el, open: open }); }, timer: panelTimer, prova: panelProva, crono: panelCrono, respiro: panelRespiro, suono: panelSuono,
+  var panels = { piano: function (p) { window.StationPlan.panel(p, { head: head, el: el, open: open }); }, sessione: function (p) { window.StationStudy.panel(p, { head: head, chips: chips, button: button, el: el, open: open }); }, timer: panelTimer, prova: panelProva, crono: panelCrono, respiro: panelRespiro, suono: panelSuono,
     promemoria: panelPromemoria, cattura: panelCattura, domani: panelDomani, pc: panelPC, chiedi: panelChiedi };
-  var current = new URLSearchParams(location.search).get('tool') || load(KEY.tool, 'timer');   // ?tool= per test e screenshot
+  var current = new URLSearchParams(location.search).get('tool') || load(KEY.tool, 'piano');   // ?tool= per test e screenshot
   if (!panels[current]) current = 'timer';
   function open(tool) {
     current = tool; save(KEY.tool, tool);
@@ -479,6 +479,8 @@
   document.addEventListener('station:timer', function () { if (current === 'timer' || current === 'prova') setTimeout(function () { open(current); }, 50); });
 
   open(current);
+  // dati nuovi (spunte o piano dal Mac): ridisegna il pannello Piano
+  document.addEventListener('station:data', function () { if (window.StationPlan.merge() && current === 'piano') open(current); });
   badge();
   window.StationTools = { toggleSound: toggleSound, playing: function () { return !!audio.playing; }, breathe: breathe, open: open, busy: function () { return ai.busy || ai.state === 'loading' || crono.running; } };
 })();

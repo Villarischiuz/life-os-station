@@ -21,7 +21,7 @@
     nightStart: '23:30',
     nightEnd: '06:30',
     morningEnd: '10:00',
-    workCutoff: '18:30',     // LIFE OS: mai lavoro concentrato dopo le 18:30
+    workCutoff: '21:00',     // dal 23/12/2026 niente limite alle 18:30: si studia anche la sera; dalle 21 si prepara domani
     focusCapMin: 240,        // LIFE OS: tetto ~4 h/giorno di lavoro concentrato
     minFocusMin: 25,
     longFocusMin: 50,

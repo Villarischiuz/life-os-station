@@ -9,7 +9,7 @@
   var E = window.StationEngine;
   var KEYS = { cfg: 'station.cfg.v1', snap: 'station.snapshot.v1', focus: 'station.focus.v1',
     outbox: 'station.outbox.v1', answered: 'station.answered.v1' };
-  var REFRESH_MS = 5 * 60 * 1000;
+  var REFRESH_MS = 2 * 60 * 1000;   // di notte uno ogni 10 minuti
   var FETCH_TIMEOUT_MS = 20000;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -74,7 +74,7 @@
       .catch(function (err) {
         lastFetch = { ok: false, at: new Date(), error: String(err && err.message || err) };
       })
-      .then(function () { clearTimeout(timer); render(); });
+      .then(function () { clearTimeout(timer); render(); document.dispatchEvent(new Event('station:data')); });
   }
 
   // ---------- focus timer ----------
@@ -737,7 +737,10 @@
     }
     if (now().getTime() >= f.endsAt) render();
   }, 1000);
-  setInterval(function () { fetchSnapshot(false); }, REFRESH_MS);
+  setInterval(function () {
+    var d = new Date(), night = d.getHours() < 7 || d.getHours() >= 23;
+    if (!night || d.getMinutes() % 10 < 2) fetchSnapshot(false);
+  }, REFRESH_MS);
   setInterval(shift, 4 * 60 * 1000);
 
   // ricarica quotidiana alle 04:00 (memoria pulita, nuova versione) se non c'è un focus in corso

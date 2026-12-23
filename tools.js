@@ -455,7 +455,7 @@
   }
 
   // ---------------- navigazione tra gli strumenti ----------------
-  var panels = { timer: panelTimer, prova: panelProva, crono: panelCrono, respiro: panelRespiro, suono: panelSuono,
+  var panels = { sessione: function (p) { window.StationStudy.panel(p, { head: head, chips: chips, button: button, el: el, open: open }); }, timer: panelTimer, prova: panelProva, crono: panelCrono, respiro: panelRespiro, suono: panelSuono,
     promemoria: panelPromemoria, cattura: panelCattura, domani: panelDomani, pc: panelPC, chiedi: panelChiedi };
   var current = new URLSearchParams(location.search).get('tool') || load(KEY.tool, 'timer');   // ?tool= per test e screenshot
   if (!panels[current]) current = 'timer';

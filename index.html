@@ -9,6 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="mac.css">
 </head>
 <body class="mode-avvio">
   <main id="stage" class="stage">
@@ -23,7 +24,7 @@
           <div id="timer" class="timer" hidden>
             <div class="timer-row">
               <span id="timer-left" class="timer-left"></span>
-              <span class="timer-label">focus</span>
+              <span id="timer-label" class="timer-label">focus</span>
             </div>
             <div class="timer-track"><div id="timer-bar" class="timer-bar"></div></div>
           </div>
@@ -36,7 +37,8 @@
           <p id="sub" class="sub"></p>
           <p id="reason" class="reason"></p>
           <div class="actions">
-            <button id="focus-start" class="btn" type="button" hidden></button>
+            <button id="session-start" class="btn" type="button"></button>
+            <button id="focus-start" class="btn btn-quiet" type="button" hidden></button>
             <button id="focus-stop" class="btn btn-quiet" type="button" hidden>Termina</button>
           </div>
         </section>
@@ -92,6 +94,7 @@
       <section class="page page-tools" aria-label="Strumenti">
         <nav class="tl-list" id="tool-list">
           <div class="label">Strumenti</div>
+          <button type="button" data-tool="sessione">Sessione</button>
           <button type="button" data-tool="timer">Timer</button>
           <button type="button" data-tool="prova">Prova a tempo</button>
           <button type="button" data-tool="crono">Cronometro</button>
@@ -192,6 +195,7 @@
   <script src="demo.js"></script>
   <script src="icons.js"></script>
   <script src="app.js"></script>
+  <script src="study.js"></script>
   <script src="tools.js"></script>
 </body>
 </html>

@@ -110,11 +110,13 @@
     if (kind === 'focus' || kind === 'prova') f.minutesToday += mins;
     var done = { startedAt: new Date(f.startedAt), endedAt: new Date(end), minutes: mins, title: f.title,
       course: f.course, kind: kind, planned: f.minutes };
+    if (kind === 'focus' && window.StationStudy) window.StationStudy.focusEnded(mins);
     f.running = false; f.startedAt = null; f.endsAt = null; f.title = null; f.course = null; f.kind = null;
     save(KEYS.focus, f);
     document.dispatchEvent(new CustomEvent('station:timer', { detail: { state: 'stop', kind: kind } }));
     if (completed) signal();
     if ((kind === 'focus' || kind === 'prova') && mins >= 5) openSheet(done);   // sotto i 5 minuti non c'è nulla da registrare
+    else if (completed && kind === 'pausa' && window.StationStudy && window.StationStudy.afterPause()) { /* la sessione propone il blocco seguente */ }
     else if (completed && kind === 'pausa') showAlert('Pausa finita', 'Si riparte: un compito alla volta.', [{ label: 'Ok', primary: true }]);
     else if (completed && kind === 'timer') showAlert('Tempo scaduto', done.title || 'Timer', [{ label: 'Ok', primary: true }]);
     render();
@@ -449,7 +451,7 @@
   function markAnswered(key) { var a = answeredToday(); a[key] = true; save(KEYS.answered, a); }
   function renderPrompt(ctx) {
     var p = ctx.prompt, box = $('prompt');
-    if (!p || !$('sheet').hidden) { box.hidden = true; shownPrompt = null; return; }
+    if (!p || !$('sheet').hidden || (window.StationStudy && window.StationStudy.active())) { box.hidden = true; shownPrompt = null; return; }
     if (!shownPrompt || shownPrompt.key !== p.key) {
       shownPrompt = { key: p.key, data: p, shownAt: new Date() };
       setText('prompt-time', p.start + '–' + p.end);
@@ -514,6 +516,7 @@
   });
   // pausa guidata: dopo un focus registrato, una pausa vera o due minuti di respiro
   function offerBreak() {
+    if (window.StationStudy && window.StationStudy.afterFocus()) return;
     showAlert('Registrato. Ora una pausa?', 'Alzati, bevi, guarda lontano: il prossimo blocco rende di più.', [
       { label: 'No', run: function () {} },
       { label: 'Respiro 2′', run: function () { if (window.StationTools) window.StationTools.breathe(2); } },
@@ -521,7 +524,7 @@
       { label: 'Pausa 5′', primary: true, run: function () { startFocus(5, 'Pausa', '', 'pausa'); } }
     ]);
   }
-  $('sheet-skip').addEventListener('click', function () { $('sheet').hidden = true; sheetData = null; render(); });
+  $('sheet-skip').addEventListener('click', function () { $('sheet').hidden = true; sheetData = null; render(); if (window.StationStudy) window.StationStudy.afterFocus(); });
 
   // ---------- batteria: la station deve stare in carica ----------
   var battery = null;

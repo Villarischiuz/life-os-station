@@ -40,7 +40,7 @@
   var LEN = 2 * Math.PI * 46, box = document.createElement('div');
   box.className = 'study'; box.id = 'study'; box.hidden = true;
   box.innerHTML = '<div class="st-ring"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="46"/><circle class="fg" cx="50" cy="50" r="46"/></svg><div class="st-time"></div></div>' +
-    '<div class="st-side"><div class="st-kind"></div><div class="st-task"></div><div class="st-dots"></div><button type="button" class="btn btn-quiet st-stop">Tieni premuto per fermare</button></div>';
+    '<div class="st-side"><div class="st-kind"></div><div class="st-task"></div><div class="st-dots"></div><div class="st-act"><button type="button" class="btn btn-quiet st-stop">Ferma</button><button type="button" class="btn btn-quiet st-sound">Suono: spento</button></div></div>';
   document.body.appendChild(box);
   var q = function (c) { return box.querySelector(c); }, ring = q('.fg'); ring.style.strokeDasharray = LEN;
   function put(c, t) { var e = q(c); if (e.textContent !== t) e.textContent = t; }
@@ -56,14 +56,22 @@
     ring.style.strokeDashoffset = LEN * (1 - left / tot);
     put('.st-kind', pause ? 'Pausa' : r ? 'Blocco ' + (r.done + 1) + ' di ' + r.total : f.kind === 'prova' ? 'Prova a tempo' : 'Focus');
     put('.st-task', pause ? 'Alzati, bevi, niente telefono' : f.title || 'Focus');
+    q('.st-sound').hidden = pause; put('.st-sound', window.StationTools && window.StationTools.playing() ? 'Suono: acceso' : 'Suono: spento');
     var d = ''; if (r) for (var i = 0; i < r.total; i++) d += '<i class="' + (i < r.done ? 'done' : i === r.done && !pause ? 'cur' : '') + '"></i>';
     if (q('.st-dots').innerHTML !== d) q('.st-dots').innerHTML = d;
   }
-  // fermare richiede 2 secondi di pressione: un tocco per sbaglio non interrompe il blocco
-  var stop = q('.st-stop'), hold = null;
-  function release() { clearTimeout(hold); hold = null; stop.classList.remove('hold'); }
-  stop.addEventListener('pointerdown', function () { stop.classList.add('hold'); hold = setTimeout(function () { release(); var p = S.timer().kind === 'pausa'; S.stopTimer(); draw(); if (p) afterPause(); else if (S.timer().running === false && $('sheet').hidden) afterFocus(); }, 2000); });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (e) { stop.addEventListener(e, release); });
+  // fermare richiede due tocchi: uno per sbaglio non interrompe il blocco.
+  // (niente pressione lunga: sul telefono apre le impostazioni di kiFOSSk)
+  var stop = q('.st-stop'), armed = null;
+  function disarm() { clearTimeout(armed); armed = null; stop.classList.remove('hold'); stop.textContent = 'Ferma'; }
+  stop.addEventListener('click', function () {
+    if (!armed) { stop.classList.add('hold'); stop.textContent = 'Tocca ancora per fermare'; armed = setTimeout(disarm, 4000); return; }
+    disarm();
+    var pause = S.timer().kind === 'pausa';
+    S.stopTimer(); draw();
+    if (pause) afterPause(); else if ($('sheet').hidden) afterFocus();
+  });
+  q('.st-sound').addEventListener('click', function () { window.StationTools.toggleSound(); draw(); });
   box.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
   // ---------- pannello in Strumenti ----------

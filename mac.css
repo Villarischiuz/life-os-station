@@ -93,7 +93,7 @@ body:not(.mode-notte) .stage {
 .st-task { margin-top: 1.6vh; font-size: calc(9.4vh * var(--k)); font-weight: 650; line-height: 1.08; letter-spacing: -.02em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .st-dots { display: flex; gap: 1.4vw; margin-top: 4vh; } .st-dots i { width: 6vw; height: 1.8vh; border-radius: 1vh; background: rgba(255,255,255,.14); }
 .st-dots i.done { background: var(--green); } .st-dots i.cur { background: var(--blue); }
-.st-stop { margin-top: auto; align-self: flex-start; } .st-stop.hold { background: var(--red); }
+.st-act { margin-top: auto; display: flex; gap: 1.4vw; } .st-stop.hold { background: var(--red); }
 .se-row { display: grid; grid-template-columns: 7vw 1fr; align-items: center; font-size: calc(3.6vh * var(--k)); color: var(--muted); } .se-row .tl-input { padding: .9vh 1vw; }
 @media (orientation: portrait) { .study { grid-template-columns: 1fr; justify-items: center; align-content: center; } .st-ring { width: 70vw; height: 70vw; } .st-side { height: auto; gap: 2vh; } .st-time { font-size: calc(9vh * var(--k)); } .st-task { font-size: calc(4.4vh * var(--k)); } }
 .se-opt { display: flex; justify-content: space-between; gap: 1vw; }

@@ -9,7 +9,7 @@
   var S = window.Station;
   if (!S) return;
   var $ = function (id) { return document.getElementById(id); };
-  var KEY = { tool: 'station.tool.v1', rem: 'station.reminders.v1', sound: 'station.sound.v1', timer: 'station.toolTimer.v1' };
+  var KEY = { tool: 'station.tool.v1', rem: 'station.reminders.v1', sound: 'station.sound.v2', timer: 'station.toolTimer.v1' };
 
   function load(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* in memoria */ } }
@@ -168,7 +168,7 @@
   }
 
   // ---------------- suono di concentrazione (generato, nessun download) ----------------
-  var sound = load(KEY.sound, { type: 'brown', volume: 0.5, auto: true });
+  var sound = load(KEY.sound, { type: 'brown', volume: 0.25, auto: false });
   var audio = { ctx: null, src: null, gain: null, playing: '' , byTimer: false };
   function noiseBuffer(ctx, type) {
     var len = ctx.sampleRate * 6, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
@@ -210,6 +210,11 @@
     if (ev.detail.state === 'start' && !audio.playing) { playSound(sound.type); audio.byTimer = true; }
     if (ev.detail.state === 'stop' && audio.byTimer) stopSound();
   });
+  // dalla schermata di studio: accende o spegne, e ricorda la scelta per i blocchi seguenti
+  function toggleSound() {
+    if (audio.playing) { sound.auto = false; stopSound(); } else { sound.auto = true; playSound(sound.type); audio.byTimer = true; }
+    save(KEY.sound, sound); return !!audio.playing;
+  }
   function panelSuono(p) {
     p.appendChild(head('Suono', 'Rumore di fondo generato dal telefono: copre i rumori e aiuta a restare sul compito.'));
     p.appendChild(chips([{ label: 'Spento', value: '' }, { label: 'Rumore marrone', value: 'brown' }, { label: 'Pioggia', value: 'rain' }], audio.playing,
@@ -475,5 +480,5 @@
 
   open(current);
   badge();
-  window.StationTools = { breathe: breathe, open: open, busy: function () { return ai.busy || ai.state === 'loading' || crono.running; } };
+  window.StationTools = { toggleSound: toggleSound, playing: function () { return !!audio.playing; }, breathe: breathe, open: open, busy: function () { return ai.busy || ai.state === 'loading' || crono.running; } };
 })();

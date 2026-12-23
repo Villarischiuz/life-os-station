@@ -162,6 +162,12 @@
 
   // ---------- rendering ----------
   var lastCtx = null;
+  // di notte un tocco mostra la pagina normale per un minuto
+  var nightAwakeUntil = 0;
+  document.addEventListener('click', function () {
+    if (!lastCtx || lastCtx.mode !== 'notte') return;
+    nightAwakeUntil = Date.now() + 60000; render(); setTimeout(render, 60500);
+  });
   var lastHeadline = '';
 
   function setText(id, text) {
@@ -178,7 +184,8 @@
       snap.captures = mergedCaptures();
       ctx = E.buildContext(snap, now(), {
         focus: { running: f.running, endsAt: f.endsAt, title: f.title, minutesToday: f.minutesToday, kind: f.kind },
-        answered: answeredToday()
+        answered: answeredToday(),
+        config: Date.now() < nightAwakeUntil ? { nightStart: '24:00', nightEnd: '00:00' } : {}
       });
     } catch (err) {
       setText('eyebrow', 'Errore');
